@@ -442,6 +442,8 @@ func QueryData(ctx context.Context, queryParam interface{}, cliTimeout int64, ve
 		aggr = elastic.NewSumAggregation().Field(field)
 	case "count":
 		aggr = elastic.NewValueCountAggregation().Field(field)
+	case "distinct_count", "cardinality":
+		aggr = elastic.NewCardinalityAggregation().Field(field)
 	case "p90":
 		aggr = elastic.NewPercentilesAggregation().Percentiles(90).Field(field)
 	case "p95":
