@@ -484,3 +484,35 @@ func TestElasticsearch_CustomTransportRoutesDSLAndSQL(t *testing.T) {
 	require.Equal(t, [][]interface{}{{float64(1)}}, sqlResp.Rows)
 	require.Equal(t, []string{"GET /_all/_settings", "POST /_sql"}, paths)
 }
+
+func TestElasticsearch_EqualCustomTransportKey(t *testing.T) {
+	rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return nil, nil
+	})
+	base := &Elasticsearch{
+		Nodes:              []string{"http://127.0.0.1:9200"},
+		ClusterName:        "edge-a",
+		CustomTransport:    rt,
+		CustomTransportKey: "edge:1:edge-a:http://10.0.0.1:9200",
+	}
+	sameKey := &Elasticsearch{
+		Nodes:              []string{"http://127.0.0.1:9200"},
+		ClusterName:        "edge-a",
+		CustomTransport:    rt,
+		CustomTransportKey: "edge:1:edge-a:http://10.0.0.1:9200",
+	}
+	diffKey := &Elasticsearch{
+		Nodes:              []string{"http://127.0.0.1:9200"},
+		ClusterName:        "edge-a",
+		CustomTransport:    rt,
+		CustomTransportKey: "edge:1:edge-a:http://10.0.0.2:9200",
+	}
+	noCustom := &Elasticsearch{
+		Nodes:       []string{"http://127.0.0.1:9200"},
+		ClusterName: "edge-a",
+	}
+
+	require.True(t, base.Equal(sameKey))
+	require.False(t, base.Equal(diffKey))
+	require.False(t, base.Equal(noCustom))
+}

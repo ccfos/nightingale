@@ -15,6 +15,26 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestPromOption_EqualDetectsCustomReaderChanges(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*PromOption)
+	}{
+		{name: "use custom reader", change: func(p *PromOption) { p.UseCustomReader = true }},
+		{name: "reader custom key", change: func(p *PromOption) { p.ReaderCustomKey = "changed" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			base := PromOption{Url: "http://127.0.0.1:19090", Headers: []string{"X-Tenant", "team"}}
+			changed := base
+			tt.change(&changed)
+
+			require.False(t, base.Equal(changed))
+			require.True(t, base.Equal(base))
+		})
+	}
+}
+
 func TestExtractPromSettingsDeterminism(t *testing.T) {
 	settings := map[string]interface{}{
 		"internal_addr":            " http://10.0.0.1:9090 ",
@@ -130,4 +150,83 @@ func TestPromClientMap_CenterReaderClientHook(t *testing.T) {
 	_, _, err = pc.GetCli(ds.Id).Query(context.Background(), "up", time.Now())
 	require.NoError(t, err)
 	require.Equal(t, 1, directCalls)
+}
+
+func TestPromClientMap_CenterReaderClientHookZeroCacheKeyTransitions(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, db.AutoMigrate(&models.Datasource{}))
+
+	directCalls := 0
+	directSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		directCalls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[]}}`))
+	}))
+	t.Cleanup(directSrv.Close)
+
+	ds := models.Datasource{
+		Name:       "zero-key-prom",
+		PluginType: models.PROMETHEUS,
+		Category:   "timeseries",
+		HTTPJson:   models.HTTP{Url: directSrv.URL},
+	}
+	require.NoError(t, ds.Add(n9ectx.NewContext(context.Background(), db, true)))
+
+	pc := &PromClientMap{
+		ctx:           n9ectx.NewContext(context.Background(), db, true),
+		ReaderClients: map[int64]promkit.API{},
+		WriterClients: map[int64]promkit.WriterType{},
+	}
+	origPromOptions := PromOptions
+	PromOptions = &PromOptionsStruct{Data: make(map[int64]PromOption)}
+	t.Cleanup(func() { PromOptions = origPromOptions })
+
+	origHook := CenterReaderClientHook
+	t.Cleanup(func() { CenterReaderClientHook = origHook })
+
+	useCustom := false
+	customCalls := 0
+	CenterReaderClientHook = func(d *models.Datasource, po PromOption) (*ReaderClientCustomization, bool) {
+		if !useCustom {
+			return nil, false
+		}
+		return &ReaderClientCustomization{
+			Address: po.Url,
+			RoundTripper: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				customCalls++
+				rec := httptest.NewRecorder()
+				rec.Header().Set("Content-Type", "application/json")
+				_, _ = rec.WriteString(`{"status":"success","data":{"resultType":"vector","result":[]}}`)
+				return rec.Result(), nil
+			}),
+			CacheKey: "", // zero-value CacheKey must still trigger transition
+		}, true
+	}
+
+	// 1. Direct
+	pc.loadFromDatabase()
+	_, _, err = pc.GetCli(ds.Id).Query(context.Background(), "up", time.Now())
+	require.NoError(t, err)
+	require.Equal(t, 1, directCalls)
+	require.Equal(t, 0, customCalls)
+
+	// 2. Direct -> Custom (empty CacheKey, ordinary options unchanged)
+	useCustom = true
+	pc.loadFromDatabase()
+	_, _, err = pc.GetCli(ds.Id).Query(context.Background(), "up", time.Now())
+	require.NoError(t, err)
+	require.Equal(t, 1, directCalls)
+	require.Equal(t, 1, customCalls)
+
+	// 3. Custom -> Direct (ordinary options still unchanged)
+	useCustom = false
+	pc.loadFromDatabase()
+	_, _, err = pc.GetCli(ds.Id).Query(context.Background(), "up", time.Now())
+	require.NoError(t, err)
+	require.Equal(t, 2, directCalls)
+	require.Equal(t, 1, customCalls)
 }

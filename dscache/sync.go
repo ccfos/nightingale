@@ -31,6 +31,9 @@ var FromAPIHook func()
 
 var DatasourceProcessHook func(items []datasource.DatasourceInfo) []datasource.DatasourceInfo
 
+// CenterDatasourceWrapHook optionally wraps or replaces a center datasource before validation and caching.
+// Decorators returned here should preserve the underlying concrete type, implement metadata capability methods,
+// or expose Unwrap() datasource.Datasource so metadata endpoints can resolve them safely.
 var CenterDatasourceWrapHook func(item datasource.DatasourceInfo, ds datasource.Datasource) (datasource.Datasource, bool)
 
 var (

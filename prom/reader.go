@@ -142,6 +142,7 @@ func (pc *PromClientMap) loadFromDatabase() {
 		if pc.ctx != nil && pc.ctx.IsCenter && CenterReaderClientHook != nil {
 			if custom, ok := CenterReaderClientHook(ds, po); ok && custom != nil {
 				readerCustom = custom
+				po.UseCustomReader = true
 				po.ReaderCustomKey = custom.CacheKey
 			}
 		}
