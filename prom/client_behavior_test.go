@@ -2,6 +2,8 @@ package prom
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -202,4 +204,121 @@ func TestNewPromTransport_RetiresIdleConnectionsBeforeServer(t *testing.T) {
 	require.Less(t, transport.IdleConnTimeout, time.Minute, "must stay below VictoriaMetrics' default -http.idleConnTimeout")
 	require.Equal(t, 5*time.Second, transport.ResponseHeaderTimeout)
 	require.Equal(t, 8, transport.MaxIdleConnsPerHost)
+}
+
+func TestExtractPromSettingsDeterminism(t *testing.T) {
+	settings := map[string]interface{}{
+		"internal_addr":            " http://10.0.0.1:9090 ",
+		"prometheus.internal_addr": "http://10.0.0.2:9090",
+		"write_addr":               " http://10.0.0.3:9090 ",
+		"prometheus.write_addr":    "http://10.0.0.4:9090",
+	}
+	require.Equal(t, "http://10.0.0.1:9090", extractPromInternalAddr(settings))
+	require.Equal(t, "http://10.0.0.3:9090", extractPromWriteAddr(settings))
+
+	// Fallback to prometheus.* when bare keys are absent or non-string without panicking.
+	require.Equal(t, "http://10.0.0.2:9090", extractPromInternalAddr(map[string]interface{}{
+		"internal_addr":            12345,
+		"prometheus.internal_addr": " http://10.0.0.2:9090 ",
+	}))
+	require.Equal(t, "http://10.0.0.4:9090", extractPromWriteAddr(map[string]interface{}{
+		"write_addr":            nil,
+		"prometheus.write_addr": " http://10.0.0.4:9090 ",
+	}))
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestPromClientMap_CenterReaderClientHook(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, db.AutoMigrate(&models.Datasource{}))
+
+	directCalls := 0
+	directSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		directCalls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[]}}`))
+	}))
+	t.Cleanup(directSrv.Close)
+
+	ds := models.Datasource{
+		Name:        "custom-prom",
+		PluginType:  models.PROMETHEUS,
+		Category:    "timeseries",
+		ClusterName: "cluster-a",
+		HTTPJson:    models.HTTP{Url: ""}, // only internal_addr set
+		SettingsJson: map[string]interface{}{
+			"custom_reader": true,
+			"internal_addr": "http://10.10.1.2:9090",
+			"write_addr":    "http://10.10.1.3:9090/write",
+		},
+	}
+	require.NoError(t, ds.Add(n9ectx.NewContext(context.Background(), db, true)))
+
+	pc := &PromClientMap{
+		ctx:           n9ectx.NewContext(context.Background(), db, true),
+		ReaderClients: map[int64]promkit.API{},
+		WriterClients: map[int64]promkit.WriterType{},
+	}
+	origPromOptions := PromOptions
+	PromOptions = &PromOptionsStruct{Data: make(map[int64]PromOption)}
+	t.Cleanup(func() { PromOptions = origPromOptions })
+
+	origHook := CenterReaderClientHook
+	t.Cleanup(func() { CenterReaderClientHook = origHook })
+
+	var hookedKeys []string
+	var lastRoundTripCluster string
+	CenterReaderClientHook = func(d *models.Datasource, po PromOption) (*ReaderClientCustomization, bool) {
+		if b, _ := d.SettingsJson["custom_reader"].(bool); !b {
+			return nil, false
+		}
+		key := d.ClusterName + "|" + extractPromInternalAddr(d.SettingsJson)
+		hookedKeys = append(hookedKeys, key)
+		return &ReaderClientCustomization{
+			Address: "http://custom-prom.invalid",
+			RoundTripper: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				lastRoundTripCluster = d.ClusterName
+				rec := httptest.NewRecorder()
+				rec.Header().Set("Content-Type", "application/json")
+				_, _ = rec.WriteString(`{"status":"success","data":{"resultType":"vector","result":[]}}`)
+				return rec.Result(), nil
+			}),
+			CacheKey: key,
+		}, true
+	}
+
+	pc.loadFromDatabase()
+	require.False(t, pc.IsNil(ds.Id))
+	require.Equal(t, []string{"cluster-a|http://10.10.1.2:9090"}, hookedKeys)
+	require.Equal(t, "http://10.10.1.3:9090/write", pc.GetWriterCli(ds.Id).Opts.Url)
+	require.Equal(t, "http://10.10.1.3:9090/write/api/v1/write", pc.GetWriterCli(ds.Id).Client.URL("/api/v1/write", nil).String())
+
+	_, _, err = pc.GetCli(ds.Id).Query(context.Background(), "up", time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "cluster-a", lastRoundTripCluster)
+	require.Equal(t, 0, directCalls)
+
+	// Changing cluster_name refreshes reader client via ReaderCustomKey.
+	ds.ClusterName = "cluster-b"
+	require.NoError(t, ds.Update(n9ectx.NewContext(context.Background(), db, true), "cluster_name"))
+	pc.loadFromDatabase()
+	_, _, err = pc.GetCli(ds.Id).Query(context.Background(), "up", time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "cluster-b", lastRoundTripCluster)
+
+	// Disabling custom_reader switches back to direct reader client.
+	ds.HTTPJson.Url = directSrv.URL
+	ds.SettingsJson["custom_reader"] = false
+	require.NoError(t, ds.Update(n9ectx.NewContext(context.Background(), db, true), "http", "settings"))
+	pc.loadFromDatabase()
+	_, _, err = pc.GetCli(ds.Id).Query(context.Background(), "up", time.Now())
+	require.NoError(t, err)
+	require.Equal(t, 1, directCalls)
 }
