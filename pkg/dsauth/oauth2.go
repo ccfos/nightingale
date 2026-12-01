@@ -38,12 +38,20 @@ func newOAuth2RoundTripper(base http.RoundTripper, c OAuth2Config) http.RoundTri
 // tokenRoundTripper injects a bearer token from src. It differs from
 // oauth2.Transport only in classifying token errors.
 type tokenRoundTripper struct {
-	base http.RoundTripper
-	src  oauth2.TokenSource
+	base    http.RoundTripper
+	src     oauth2.TokenSource
+	errCode string
 }
 
 func newTokenRoundTripper(base http.RoundTripper, src oauth2.TokenSource) *tokenRoundTripper {
-	return &tokenRoundTripper{base: base, src: oauth2.ReuseTokenSource(nil, src)}
+	return newTokenRoundTripperWithCode(base, src, CodeTokenFailed)
+}
+
+func newTokenRoundTripperWithCode(base http.RoundTripper, src oauth2.TokenSource, errCode string) *tokenRoundTripper {
+	if errCode == "" {
+		errCode = CodeTokenFailed
+	}
+	return &tokenRoundTripper{base: base, src: oauth2.ReuseTokenSource(nil, src), errCode: errCode}
 }
 
 func (rt *tokenRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -52,7 +60,7 @@ func (rt *tokenRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 		if req.Body != nil {
 			req.Body.Close()
 		}
-		return nil, newError(CodeTokenFailed, err)
+		return nil, newError(rt.errCode, err)
 	}
 	r := req.Clone(req.Context())
 	tok.SetAuthHeader(r)

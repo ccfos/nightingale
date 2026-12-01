@@ -101,8 +101,9 @@ func (vl *Loki) Validate(ctx context.Context) error {
 	if _, err := url.Parse(vl.LokiAddr); err != nil {
 		return fmt.Errorf("invalid loki.addr: %w", err)
 	}
-	if (vl.LokiBasic.LokiUser != "" && vl.LokiBasic.LokiPass == "") ||
-		(vl.LokiBasic.LokiUser == "" && vl.LokiBasic.LokiPass != "") {
+	if !vl.Auth.IsCloud() &&
+		((vl.LokiBasic.LokiUser != "" && vl.LokiBasic.LokiPass == "") ||
+			(vl.LokiBasic.LokiUser == "" && vl.LokiBasic.LokiPass != "")) {
 		return fmt.Errorf("both username and password must be provided")
 	}
 	if vl.Timeout == 0 {

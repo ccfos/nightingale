@@ -4,10 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -128,6 +131,46 @@ func TestSigV4BodyTooLarge(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:1/", strings.NewReader(strings.Repeat("x", maxSignedBody+1)))
 	if _, err := rt.RoundTrip(req); err == nil || !strings.Contains(err.Error(), "too large") {
 		t.Fatalf("expected too large error, got %v", err)
+	}
+}
+
+func TestSigV4ChunkedBodyClearsTransferEncoding(t *testing.T) {
+	creds := aws.Credentials{AccessKeyID: "AKIDEXAMPLE", SecretAccessKey: "secret"}
+	payload := "query=up&time=1"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if len(r.TransferEncoding) != 0 {
+			t.Fatalf("expected fixed-length body without chunked TransferEncoding, got %v", r.TransferEncoding)
+		}
+		if got := r.Header.Get("Content-Length"); got != strconv.Itoa(len(payload)) {
+			t.Fatalf("Content-Length header = %q, want %d", got, len(payload))
+		}
+		verifySigV4(t, r, body, creds, "us-west-2", "aps")
+		if string(body) != payload {
+			t.Fatalf("body = %q, want %q", body, payload)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	rt, err := Wrap(http.DefaultTransport, Config{Type: TypeSigV4, SigV4: &SigV4Config{
+		Region: "us-west-2", CredentialType: AWSCredentialKeys, AccessKey: creds.AccessKeyID, SecretKey: creds.SecretAccessKey,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/query", io.MultiReader(strings.NewReader(payload)))
+	req.TransferEncoding = []string{"chunked"}
+	req.ContentLength = -1
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	resp, err := (&http.Client{Transport: rt}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if len(req.TransferEncoding) != 1 || req.TransferEncoding[0] != "chunked" {
+		t.Fatalf("caller request TransferEncoding was mutated: %v", req.TransferEncoding)
 	}
 }
 
@@ -316,6 +359,39 @@ func TestAzureCredentialConstruction(t *testing.T) {
 		if _, err := Wrap(nil, Config{Type: TypeAzure, Azure: &c}); err != nil {
 			t.Fatalf("%+v: %v", c, err)
 		}
+	}
+}
+
+type failingAzureCred struct{}
+
+func (failingAzureCred) GetToken(context.Context, policy.TokenRequestOptions) (azcore.AccessToken, error) {
+	return azcore.AccessToken{}, errors.New("imds unavailable")
+}
+
+func TestAzureAmbientCredentialErrorsClassifiedAsNoCredentials(t *testing.T) {
+	for _, env := range []string{"AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_FEDERATED_TOKEN_FILE"} {
+		if prev, ok := os.LookupEnv(env); ok {
+			t.Cleanup(func() { _ = os.Setenv(env, prev) })
+		} else {
+			t.Cleanup(func() { _ = os.Unsetenv(env) })
+		}
+		_ = os.Unsetenv(env)
+	}
+
+	_, err := Wrap(nil, Config{Type: TypeAzure, Azure: &AzureConfig{
+		Cloud: AzurePublic, CredentialType: AzureCredentialWorkloadIdentity,
+	}})
+	if CodeOf(err) != CodeNoCredentials {
+		t.Fatalf("workload identity missing env code = %q, err = %v", CodeOf(err), err)
+	}
+
+	// Managed identity fails during GetToken when IMDS is unreachable.
+	rt := newTokenRoundTripperWithCode(http.DefaultTransport, &azureTokenSource{
+		cred: failingAzureCred{}, scope: AzureDefaultScope(AzurePublic),
+	}, CodeNoCredentials)
+	req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:1/", nil)
+	if _, err := rt.RoundTrip(req); CodeOf(err) != CodeNoCredentials {
+		t.Fatalf("managed identity error code = %q, err = %v", CodeOf(err), err)
 	}
 }
 

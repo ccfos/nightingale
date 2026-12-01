@@ -4,14 +4,18 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/ccfos/nightingale/v6/models"
+	"github.com/ccfos/nightingale/v6/pkg/ctx"
 	"github.com/ccfos/nightingale/v6/pkg/dsauth"
 
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func newOAuth2Servers(t *testing.T, upstreamStatus int) (tokenURL, upstreamURL string) {
@@ -102,4 +106,60 @@ func TestCloseIdleConnectionsAcceptsWrappedTransport(t *testing.T) {
 	transportPut(-1, 1, rt)
 	_, has := transportGet(-1, 2) // updated_at changed → old transport closed, must not panic
 	require.False(t, has)
+}
+
+func TestDatasourceCheckExplainsAzureWorkloadIdentityMissing(t *testing.T) {
+	for _, env := range []string{"AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_FEDERATED_TOKEN_FILE"} {
+		if prev, ok := os.LookupEnv(env); ok {
+			t.Cleanup(func() { _ = os.Setenv(env, prev) })
+		} else {
+			t.Cleanup(func() { _ = os.Unsetenv(env) })
+		}
+		_ = os.Unsetenv(env)
+	}
+
+	ds := models.Datasource{
+		PluginType: models.PROMETHEUS,
+		HTTPJson:   models.HTTP{Url: "https://prom.example.com"},
+		AuthJson: models.Auth{Config: dsauth.Config{
+			Type:  dsauth.TypeAzure,
+			Azure: &dsauth.AzureConfig{Cloud: dsauth.AzurePublic, CredentialType: dsauth.AzureCredentialWorkloadIdentity},
+		}},
+	}
+	err := DatasourceCheck(testGinContext(), ds)
+	require.Error(t, err)
+	require.True(t, strings.HasPrefix(err.Error(), "["+dsauth.CodeNoCredentials+"]"), err.Error())
+}
+
+func TestDatasourceGetsByServiceOmitsUnencryptableWithoutLeakingPlaintext(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&models.Datasource{}))
+
+	c := ctx.NewContext(t.Context(), db, true)
+	ds := &models.Datasource{
+		Name:       "amp",
+		PluginType: models.PROMETHEUS,
+		HTTPJson:   models.HTTP{Url: "https://aps.example.com"},
+		AuthJson: models.Auth{Config: dsauth.Config{
+			Type: dsauth.TypeSigV4,
+			SigV4: &dsauth.SigV4Config{
+				Region: "us-east-1", CredentialType: dsauth.AWSCredentialKeys, AccessKey: "AKID", SecretKey: "top-secret-aws-key",
+			},
+		}},
+	}
+	require.NoError(t, ds.Add(c))
+
+	rt := &Router{Ctx: c}
+	rt.Center.RSA.OpenRSA = true
+	rt.HTTP.RSA.RSAPublicKey = []byte("invalid-public-key")
+
+	w := httptest.NewRecorder()
+	gc, _ := gin.CreateTestContext(w)
+	gc.Request = httptest.NewRequest(http.MethodGet, "/v1/n9e/datasources", nil)
+	rt.datasourceGetsByService(gc)
+
+	body := w.Body.String()
+	require.NotContains(t, body, "top-secret-aws-key")
+	require.NotContains(t, body, `"amp"`)
 }

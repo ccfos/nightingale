@@ -95,12 +95,18 @@ func (rt *sigV4RoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 
 	// RoundTrippers must not modify the caller's request.
 	r := req.Clone(req.Context())
+	// The payload is already buffered (or empty), so clear chunked transfer
+	// encoding; otherwise Go's http.Transport omits Content-Length on the wire
+	// while the SigV4 signer signs content-length whenever r.ContentLength > 0.
+	r.TransferEncoding = nil
 	if body != nil {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
 		r.GetBody = func() (io.ReadCloser, error) {
 			return io.NopCloser(bytes.NewReader(body)), nil
 		}
+	} else {
+		r.ContentLength = 0
 	}
 
 	// A client-supplied Authorization (e.g. forwarded by the proxy) would be

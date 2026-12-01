@@ -81,12 +81,61 @@ func (ds *Datasource) VerifyAuth() error {
 	if !ds.AuthJson.IsCloud() {
 		return nil
 	}
-	for k := range ds.HTTPJson.Headers {
-		if strings.EqualFold(strings.TrimSpace(k), "Authorization") {
-			return errors.New("custom Authorization header conflicts with the selected auth type, remove the header")
+	if hasAuthorizationHeader(ds.HTTPJson.Headers) || settingsHasAuthorizationHeader(ds.SettingsJson) {
+		return errors.New("custom Authorization header conflicts with the selected auth type, remove the header")
+	}
+	if err := dsauth.Validate(ds.AuthJson.Config); err != nil {
+		return err
+	}
+	// Plugins that keep Basic Auth in settings (os.basic / victorialogs.basic)
+	// should not retain old Basic passwords once switched to cloud auth.
+	if ds.SettingsJson != nil {
+		delete(ds.SettingsJson, "os.basic")
+		delete(ds.SettingsJson, "victorialogs.basic")
+	}
+	return nil
+}
+
+func isAuthorizationHeader(name string) bool {
+	return strings.EqualFold(strings.TrimSpace(name), "Authorization")
+}
+
+func hasAuthorizationHeader(headers map[string]string) bool {
+	for k := range headers {
+		if isAuthorizationHeader(k) {
+			return true
 		}
 	}
-	return dsauth.Validate(ds.AuthJson.Config)
+	return false
+}
+
+func settingsHasAuthorizationHeader(settings map[string]interface{}) bool {
+	for k, v := range settings {
+		if k != "headers" && !strings.HasSuffix(k, ".headers") {
+			continue
+		}
+		switch headers := v.(type) {
+		case map[string]string:
+			if hasAuthorizationHeader(headers) {
+				return true
+			}
+		case map[string]interface{}:
+			for hk := range headers {
+				if isAuthorizationHeader(hk) {
+					return true
+				}
+			}
+		case []interface{}:
+			for _, elem := range headers {
+				if m, ok := elem.(map[string]interface{}); ok {
+					if hk, ok := m["key"].(string); ok && isAuthorizationHeader(hk) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 var rsaConfig *RsaConfig
@@ -530,24 +579,25 @@ func (ds *Datasource) Encrypt(openRsa bool, publicKeyData []byte) error {
 		return nil
 	}
 
+	var settingsEnc, authEnc string
 	if ds.Settings != "" {
-		encVal, err := secu.EncryptValue(ds.Settings, publicKeyData)
+		encVal, err := secu.EncryptPayload(ds.Settings, publicKeyData)
 		if err != nil {
 			logger.Errorf("encrypt settings failed: datasource=%s err=%v", ds.Name, err)
 			return err
-		} else {
-			ds.SettingsEncoded = encVal
 		}
+		settingsEnc = encVal
 	}
 	if ds.Auth != "" {
-		encVal, err := secu.EncryptValue(ds.Auth, publicKeyData)
+		encVal, err := secu.EncryptPayload(ds.Auth, publicKeyData)
 		if err != nil {
-			logger.Errorf("encrypt basic failed: datasource=%s err=%v", ds.Name, err)
+			logger.Errorf("encrypt auth failed: datasource=%s err=%v", ds.Name, err)
 			return err
-		} else {
-			ds.AuthEncoded = encVal
 		}
+		authEnc = encVal
 	}
+	ds.SettingsEncoded = settingsEnc
+	ds.AuthEncoded = authEnc
 	ds.ClearPlaintext()
 	return nil
 }
@@ -566,7 +616,7 @@ func (ds *Datasource) Decrypt() error {
 	privateKeyData := rsaConfig.PrivateKeyBytes
 	password := rsaConfig.RSAPassWord
 	if ds.SettingsEncoded != "" {
-		settings, err := secu.Decrypt(ds.SettingsEncoded, privateKeyData, password)
+		settings, err := secu.DecryptPayload(ds.SettingsEncoded, privateKeyData, password)
 		if err != nil {
 			return err
 		}
@@ -578,7 +628,7 @@ func (ds *Datasource) Decrypt() error {
 	}
 
 	if ds.AuthEncoded != "" {
-		auth, err := secu.Decrypt(ds.AuthEncoded, privateKeyData, password)
+		auth, err := secu.DecryptPayload(ds.AuthEncoded, privateKeyData, password)
 		if err != nil {
 			return err
 		}

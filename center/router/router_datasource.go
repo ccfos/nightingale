@@ -66,13 +66,18 @@ func (rt *Router) datasourceGetsByService(c *gin.Context) {
 	lst, err := models.GetDatasourcesGetsBy(rt.Ctx, typ, "", "", "")
 
 	openRsa := rt.Center.RSA.OpenRSA
+	filtered := lst[:0]
 	for _, item := range lst {
 		if err := item.Encrypt(openRsa, rt.HTTP.RSA.RSAPublicKey); err != nil {
-			logger.Errorf("datasource %+v encrypt failed: %v", item, err)
+			// Never log item with %+v or return it unencrypted when OpenRSA is on:
+			// item.Auth/Settings still hold plaintext secrets on encryption failure.
+			logger.Errorf("datasource id=%d name=%s encrypt failed: %v", item.Id, item.Name, err)
+			item.ClearPlaintext()
 			continue
 		}
+		filtered = append(filtered, item)
 	}
-	ginx.NewRender(c).Data(lst, err)
+	ginx.NewRender(c).Data(filtered, err)
 }
 
 func (rt *Router) datasourceRsaConfigGet(c *gin.Context) {
@@ -443,6 +448,9 @@ func DatasourceCheck(c *gin.Context, ds models.Datasource) error {
 		TLSClientConfig: tlsConfig,
 	}, ds.AuthJson.Config)
 	if err != nil {
+		if authErr := explainAuthError(c.GetHeader("X-Language"), err); authErr != nil {
+			return authErr
+		}
 		return err
 	}
 

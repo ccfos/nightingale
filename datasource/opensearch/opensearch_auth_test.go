@@ -1,6 +1,7 @@
 package opensearch
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,5 +48,22 @@ func TestOpenSearchSigV4ViaApplyAuth(t *testing.T) {
 
 	if len(authz) != 1 || !strings.Contains(authz[0], "/eu-west-1/aoss/aws4_request") {
 		t.Fatalf("Authorization = %q", authz)
+	}
+}
+
+func TestOpenSearchValidateIgnoresPartialBasicWithCloudAuth(t *testing.T) {
+	ds, err := datasource.GetDatasourceByType(OpenSearchType, map[string]interface{}{
+		"os.nodes":   []string{"https://os.example.com"},
+		"os.version": "2.0+",
+		"os.basic":   map[string]interface{}{"os.user": "leftover-only-user"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	datasource.ApplyAuth(ds, dsauth.Config{Type: dsauth.TypeSigV4, SigV4: &dsauth.SigV4Config{
+		Region: "us-east-1", Service: "es", CredentialType: dsauth.AWSCredentialKeys, AccessKey: "AKID", SecretKey: "s",
+	}})
+	if err := ds.Validate(context.Background()); err != nil {
+		t.Fatalf("Validate should ignore leftover Basic credentials when cloud auth is active: %v", err)
 	}
 }

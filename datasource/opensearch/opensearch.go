@@ -182,8 +182,8 @@ func (os *OpenSearch) Validate(ctx context.Context) (err error) {
 		}
 	}
 
-	// 如果提供了用户名，必须同时提供密码
-	if len(os.Basic.Username) > 0 && len(os.Basic.Password) == 0 {
+	// 如果提供了用户名，必须同时提供密码；云鉴权时忽略遗留的 Basic 配置
+	if !os.Auth.IsCloud() && len(os.Basic.Username) > 0 && len(os.Basic.Password) == 0 {
 		return fmt.Errorf("password is required when username is provided")
 	}
 

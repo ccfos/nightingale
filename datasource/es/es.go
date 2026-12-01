@@ -220,7 +220,7 @@ func (e *Elasticsearch) Validate(ctx context.Context) error {
 		}
 	}
 
-	if e.Basic.Enable && (e.Basic.Username == "" || e.Basic.Password == "") {
+	if !e.Auth.IsCloud() && e.Basic.Enable && (e.Basic.Username == "" || e.Basic.Password == "") {
 		return fmt.Errorf("basic auth requires both username and password")
 	}
 

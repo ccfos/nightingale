@@ -31,15 +31,19 @@ func AzureDefaultScope(cloudName string) string {
 }
 
 func newAzureRoundTripper(base http.RoundTripper, c AzureConfig) (http.RoundTripper, error) {
+	errCode := CodeTokenFailed
+	if c.CredentialType == AzureCredentialManagedIdentity || c.CredentialType == AzureCredentialWorkloadIdentity {
+		errCode = CodeNoCredentials
+	}
 	cred, err := newAzureCredential(c)
 	if err != nil {
-		return nil, err
+		return nil, newError(errCode, err)
 	}
 	scope := c.Scope
 	if scope == "" {
 		scope = azureClouds[c.Cloud].scope
 	}
-	return newTokenRoundTripper(base, &azureTokenSource{cred: cred, scope: scope}), nil
+	return newTokenRoundTripperWithCode(base, &azureTokenSource{cred: cred, scope: scope}, errCode), nil
 }
 
 func newAzureCredential(c AzureConfig) (azcore.TokenCredential, error) {

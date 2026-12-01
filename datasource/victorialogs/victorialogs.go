@@ -103,9 +103,10 @@ func (vl *VictoriaLogs) Validate(ctx context.Context) error {
 		return fmt.Errorf("invalid victorialogs.addr: %w", err)
 	}
 
-	// 必须同时提供用户名和密码
-	if (vl.VictorialogsBasic.VictorialogsUser != "" && vl.VictorialogsBasic.VictorialogsPass == "") ||
-		(vl.VictorialogsBasic.VictorialogsUser == "" && vl.VictorialogsBasic.VictorialogsPass != "") {
+	// 必须同时提供用户名和密码；云鉴权时忽略遗留的 Basic 配置
+	if !vl.Auth.IsCloud() &&
+		((vl.VictorialogsBasic.VictorialogsUser != "" && vl.VictorialogsBasic.VictorialogsPass == "") ||
+			(vl.VictorialogsBasic.VictorialogsUser == "" && vl.VictorialogsBasic.VictorialogsPass != "")) {
 		return fmt.Errorf("both username and password must be provided")
 	}
 
