@@ -211,7 +211,7 @@ func (rt *Router) QueryLogBatch(c *gin.Context) {
 	hasDoris := false
 	for i := range f.Queries {
 		dsIds = append(dsIds, f.Queries[i].Did)
-		hasDoris = hasDoris || f.Queries[i].DsCate == "doris"
+		hasDoris = hasDoris || isDorisLogCate(f.Queries[i].DsCate)
 	}
 	if rt.boardTokenQueryContext(c, dsIds...) {
 		anonymousAccess = true
