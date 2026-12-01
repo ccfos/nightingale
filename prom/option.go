@@ -22,10 +22,16 @@ type PromOption struct {
 
 	// TLS 配置（支持 mTLS）
 	TLS models.TLS
+
+	ReaderCustomKey string
 }
 
 func (po *PromOption) Equal(target PromOption) bool {
 	if po.Url != target.Url {
+		return false
+	}
+
+	if po.ReaderCustomKey != target.ReaderCustomKey {
 		return false
 	}
 
