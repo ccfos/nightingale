@@ -2,8 +2,11 @@ package router
 
 import (
 	"context"
-	"fmt"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"math"
+	"strings"
 
 	"github.com/ccfos/nightingale/v6/datasource"
 	"github.com/ccfos/nightingale/v6/datasource/doris"
@@ -15,6 +18,19 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
+// NormalizeLogQueryCate resolves Doris aliases to the datasource cache key.
+func NormalizeLogQueryCate(cate string) string {
+	if strings.TrimSuffix(strings.TrimSpace(cate), ".logging") == doris.DorisType {
+		return doris.DorisType
+	}
+	return cate
+}
+
+type dorisStreamDatasource interface {
+	NewConn(ctx context.Context, database string) (*sql.DB, error)
+	QueryLogStream(ctx context.Context, query interface{}, limit int64, consume func(map[string]any) error) (int64, error)
+}
+
 // LogQueryBatchStreamOptions preserves each entry point's preparation,
 // query-error messages and execution policy while sharing the streaming engine.
 // Prepare runs for every query before any query starts or response is written.
@@ -22,12 +38,25 @@ type LogQueryBatchStreamOptions struct {
 	Prepare    func(int) (datasource.Datasource, error)
 	QueryError func(int, error) error
 	Concurrent bool
+	// LookupCates holds the canonical categories used for permission checks and cache lookups.
+	// If omitted, StreamLogQueryBatch derives them from the input queries.
+	LookupCates []string
 }
 
 // StreamLogQueryBatch writes the existing grouped JSON response, reading Doris
 // rows incrementally. Other datasources keep their existing QueryLog contract.
 func StreamLogQueryBatch(c *gin.Context, queries []Query, options LogQueryBatchStreamOptions) {
 	response := NewLogQueryResponse(c)
+	lookupCates := options.LookupCates
+	if lookupCates == nil {
+		lookupCates = make([]string, len(queries))
+		for i, q := range queries {
+			lookupCates[i] = NormalizeLogQueryCate(q.DsCate)
+		}
+	} else if len(lookupCates) != len(queries) {
+		response.Fail(errors.New("lookup category count does not match query count"))
+		return
+	}
 	clients := make([]datasource.Datasource, len(queries))
 	contexts := make([]context.Context, len(queries))
 	operator := ginUser(c)
@@ -36,12 +65,6 @@ func StreamLogQueryBatch(c *gin.Context, queries []Query, options LogQueryBatchS
 		if err != nil {
 			response.Fail(err)
 			return
-		}
-		if q.DsCate == "doris" {
-			if _, ok := plug.(*doris.Doris); !ok {
-				response.Fail(fmt.Errorf("cluster not doris"))
-				return
-			}
 		}
 		clients[i] = plug
 		contexts[i] = withCallContext(c.Request.Context(), q.Did, operator)
@@ -59,15 +82,16 @@ func StreamLogQueryBatch(c *gin.Context, queries []Query, options LogQueryBatchS
 	var total int64
 	if options.Concurrent {
 		var err error
-		total, err = streamLogBatchConcurrently(c.Request.Context(), response, queries, clients, contexts, formatError)
+		total, err = streamLogBatchConcurrently(c.Request.Context(), response, queries, lookupCates, clients, contexts, formatError)
 		if err != nil {
 			response.Fail(err)
 			return
 		}
 	} else {
 		for i, q := range queries {
-			n, err := writeLogBatchQuery(response, q, func(visit func(map[string]any) error) ([]any, int64, error) {
-				data, count, err := readLogBatchQuery(contexts[i], q, clients[i], visit)
+			isDoris := lookupCates[i] == doris.DorisType
+			n, err := writeLogBatchQuery(response, q, isDoris, func(visit func(map[string]any) error) ([]any, int64, error) {
+				data, count, err := readLogBatchQuery(contexts[i], q, isDoris, clients[i], visit)
 				return data, count, formatError(i, err)
 			})
 			if err != nil {
@@ -82,16 +106,18 @@ func StreamLogQueryBatch(c *gin.Context, queries []Query, options LogQueryBatchS
 	}
 }
 
-func readLogBatchQuery(ctx context.Context, q Query, client datasource.Datasource, visit func(map[string]any) error) ([]any, int64, error) {
-	if q.DsCate == "doris" {
-		count, err := client.(*doris.Doris).QueryLogStream(ctx, q.Query, math.MaxInt64, visit)
-		return nil, count, err
+func readLogBatchQuery(ctx context.Context, q Query, isDoris bool, client datasource.Datasource, visit func(map[string]any) error) ([]any, int64, error) {
+	if isDoris {
+		if ds, ok := client.(dorisStreamDatasource); ok {
+			count, err := ds.QueryLogStream(ctx, q.Query, math.MaxInt64, visit)
+			return nil, count, err
+		}
 	}
 	return client.QueryLog(ctx, q.Query)
 }
 
-func writeLogBatchQuery(response *LogQueryResponse, q Query, read func(func(map[string]any) error) ([]any, int64, error)) (int64, error) {
-	if q.DsCate == "doris" {
+func writeLogBatchQuery(response *LogQueryResponse, q Query, isDoris bool, read func(func(map[string]any) error) ([]any, int64, error)) (int64, error) {
+	if isDoris {
 		if err := response.beginBatchQuery(q); err != nil {
 			return 0, err
 		}
@@ -100,7 +126,22 @@ func writeLogBatchQuery(response *LogQueryResponse, q Query, read func(func(map[
 	if err != nil {
 		return 0, err
 	}
-	if q.DsCate == "doris" {
+	if isDoris {
+		for _, item := range data {
+			if row, ok := item.(map[string]any); ok {
+				if err := response.Row(row); err != nil {
+					return 0, err
+				}
+			} else {
+				encoded, err := json.Marshal(item)
+				if err != nil {
+					return 0, err
+				}
+				if _, err := response.Write(encoded); err != nil {
+					return 0, err
+				}
+			}
+		}
 		err = response.endBatchQuery()
 	} else {
 		err = response.Row(map[string]any{"ref": q.Ref, "ds_id": q.Did, "ds_cate": q.DsCate, "data": data})
@@ -108,7 +149,9 @@ func writeLogBatchQuery(response *LogQueryResponse, q Query, read func(func(map[
 	return total, err
 }
 
-func streamLogBatchConcurrently(ctx context.Context, response *LogQueryResponse, queries []Query, clients []datasource.Datasource, contexts []context.Context, formatError func(int, error) error) (int64, error) {
+const nonStreamLogBatchLimit = 4
+
+func streamLogBatchConcurrently(ctx context.Context, response *LogQueryResponse, queries []Query, lookupCates []string, clients []datasource.Datasource, contexts []context.Context, formatError func(int, error) error) (int64, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	group, queryCtx := errgroup.WithContext(ctx)
@@ -121,6 +164,7 @@ func streamLogBatchConcurrently(ctx context.Context, response *LogQueryResponse,
 	results := make([]result, len(queries))
 	orderedContexts := make([]context.Context, len(queries))
 	finish := make([]func(), len(queries))
+	isStream := make([]bool, len(queries))
 	var order doriskit.StreamOrder
 	defer func() {
 		for _, done := range finish {
@@ -132,28 +176,33 @@ func streamLogBatchConcurrently(ctx context.Context, response *LogQueryResponse,
 	for i, q := range queries {
 		cc, _ := dskittypes.CallContextFromCtx(contexts[i])
 		orderedContexts[i] = dskittypes.WithCallContext(queryCtx, cc)
-		if q.DsCate != "doris" {
+		if lookupCates[i] != doris.DorisType {
+			continue
+		}
+		ds, ok := clients[i].(dorisStreamDatasource)
+		if !ok {
 			continue
 		}
 		var param doris.QueryParam
 		if err := mapstructure.Decode(q.Query, &param); err != nil {
 			return 0, formatError(i, err)
 		}
-		pool, err := clients[i].(*doris.Doris).NewConn(queryCtx, param.Database)
+		pool, err := ds.NewConn(queryCtx, param.Database)
 		if err != nil {
 			return 0, formatError(i, err)
 		}
 		orderedContexts[i], finish[i] = order.Context(orderedContexts[i], pool)
+		isStream[i] = true
 	}
-	for i, q := range queries {
-		results[i].rows = make(chan map[string]any)
-		current := &results[i]
+	startQuery := func(idx int) {
+		q := queries[idx]
+		current := &results[idx]
 		group.Go(func() error {
 			defer close(current.rows)
-			if finish[i] != nil {
-				defer finish[i]()
+			if finish[idx] != nil {
+				defer finish[idx]()
 			}
-			data, total, err := readLogBatchQuery(orderedContexts[i], q, clients[i], func(row map[string]any) error {
+			data, total, err := readLogBatchQuery(orderedContexts[idx], q, lookupCates[idx] == doris.DorisType, clients[idx], func(row map[string]any) error {
 				select {
 				case current.rows <- row:
 					return nil
@@ -162,13 +211,27 @@ func streamLogBatchConcurrently(ctx context.Context, response *LogQueryResponse,
 				}
 			})
 			current.data, current.total, current.err = data, total, err
-			return formatError(i, err)
+			return formatError(idx, err)
 		})
 	}
+	nonStreamIdxs := make([]int, 0, len(queries))
+	for i := range queries {
+		results[i].rows = make(chan map[string]any)
+		if isStream[i] {
+			startQuery(i)
+		} else {
+			nonStreamIdxs = append(nonStreamIdxs, i)
+		}
+	}
+	initialNonStream := min(len(nonStreamIdxs), nonStreamLogBatchLimit)
+	for k := 0; k < initialNonStream; k++ {
+		startQuery(nonStreamIdxs[k])
+	}
+	nextNonStream := initialNonStream
 	var total int64
 	for i, q := range queries {
 		current := &results[i]
-		n, err := writeLogBatchQuery(response, q, func(visit func(map[string]any) error) ([]any, int64, error) {
+		n, err := writeLogBatchQuery(response, q, lookupCates[i] == doris.DorisType, func(visit func(map[string]any) error) ([]any, int64, error) {
 			for row := range current.rows {
 				if err := visit(row); err != nil {
 					cancel()
@@ -186,7 +249,14 @@ func streamLogBatchConcurrently(ctx context.Context, response *LogQueryResponse,
 			_ = group.Wait()
 			return 0, err
 		}
+		// Release buffered rows only after writeLogBatchQuery has consumed current.rows
+		// so early beginBatchQuery write errors cannot race with the producer goroutine.
+		current.data = nil
 		total += n
+		if !isStream[i] && nextNonStream < len(nonStreamIdxs) {
+			startQuery(nonStreamIdxs[nextNonStream])
+			nextNonStream++
+		}
 	}
 	return total, group.Wait()
 }

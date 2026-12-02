@@ -33,19 +33,20 @@ const (
 )
 
 type Elasticsearch struct {
-	Addr            string            `json:"es.addr" mapstructure:"es.addr"`
-	Nodes           []string          `json:"es.nodes" mapstructure:"es.nodes"`
-	Timeout         int64             `json:"es.timeout" mapstructure:"es.timeout"` // millis
-	Basic           BasicAuth         `json:"es.basic" mapstructure:"es.basic"`
-	TLS             TLS               `json:"es.tls" mapstructure:"es.tls"`
-	Version         string            `json:"es.version" mapstructure:"es.version"`
-	Headers         map[string]string `json:"es.headers" mapstructure:"es.headers"`
-	MinInterval     int               `json:"es.min_interval" mapstructure:"es.min_interval"` // seconds
-	MaxShard        int               `json:"es.max_shard" mapstructure:"es.max_shard"`
-	ClusterName     string            `json:"es.cluster_name" mapstructure:"es.cluster_name"`
-	EnableWrite     bool              `json:"es.enable_write" mapstructure:"es.enable_write"` // Enable write operations
-	Client          *elastic.Client   `json:"es.client" mapstructure:"es.client"`
-	CustomTransport http.RoundTripper `json:"-" mapstructure:"-"`
+	Addr               string            `json:"es.addr" mapstructure:"es.addr"`
+	Nodes              []string          `json:"es.nodes" mapstructure:"es.nodes"`
+	Timeout            int64             `json:"es.timeout" mapstructure:"es.timeout"` // millis
+	Basic              BasicAuth         `json:"es.basic" mapstructure:"es.basic"`
+	TLS                TLS               `json:"es.tls" mapstructure:"es.tls"`
+	Version            string            `json:"es.version" mapstructure:"es.version"`
+	Headers            map[string]string `json:"es.headers" mapstructure:"es.headers"`
+	MinInterval        int               `json:"es.min_interval" mapstructure:"es.min_interval"` // seconds
+	MaxShard           int               `json:"es.max_shard" mapstructure:"es.max_shard"`
+	ClusterName        string            `json:"es.cluster_name" mapstructure:"es.cluster_name"`
+	EnableWrite        bool              `json:"es.enable_write" mapstructure:"es.enable_write"` // Enable write operations
+	Client             *elastic.Client   `json:"es.client" mapstructure:"es.client"`
+	CustomTransport    http.RoundTripper `json:"-" mapstructure:"-"`
+	CustomTransportKey string            `json:"-" mapstructure:"-"`
 }
 
 type TLS struct {
@@ -192,7 +193,7 @@ func (e *Elasticsearch) Equal(other datasource.Datasource) bool {
 		return false
 	}
 
-	if e.CustomTransport != nil && e.ClusterName != otherES.ClusterName {
+	if e.CustomTransport != nil && (e.ClusterName != otherES.ClusterName || e.CustomTransportKey != otherES.CustomTransportKey) {
 		return false
 	}
 

@@ -16,6 +16,42 @@ import (
 	"github.com/toolkits/pkg/logger"
 )
 
+// ReaderClientCustomization allows extensions to customize how a center Prometheus reader client
+// is built (for example, injecting a custom RoundTripper and cache key for change detection)
+// without changing writer clients.
+type ReaderClientCustomization struct {
+	Address       string
+	RoundTripper  http.RoundTripper
+	BasicAuthUser string
+	BasicAuthPass string
+	Headers       []string
+	CacheKey      string
+}
+
+// CenterReaderClientHook, when set and pc.ctx.IsCenter is true, can customize reader client creation.
+var CenterReaderClientHook func(ds *models.Datasource, po PromOption) (*ReaderClientCustomization, bool)
+
+func extractPromStringSetting(settings map[string]interface{}, keys ...string) string {
+	for _, key := range keys {
+		if raw, ok := settings[key]; ok {
+			if s, ok := raw.(string); ok {
+				if trimmed := strings.TrimSpace(s); trimmed != "" {
+					return trimmed
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func extractPromWriteAddr(settings map[string]interface{}) string {
+	return extractPromStringSetting(settings, "write_addr", "prometheus.write_addr")
+}
+
+func extractPromInternalAddr(settings map[string]interface{}) string {
+	return extractPromStringSetting(settings, "internal_addr", "prometheus.internal_addr")
+}
+
 func NewPromClient(ctx *ctx.Context) *PromClientMap {
 	pc := &PromClientMap{
 		ReaderClients: make(map[int64]prom.API),
@@ -81,15 +117,8 @@ func (pc *PromClientMap) loadFromDatabase() {
 			header = append(header, v)
 		}
 
-		var writeAddr string
-		var internalAddr string
-		for k, v := range ds.SettingsJson {
-			if strings.Contains(k, "write_addr") {
-				writeAddr = strings.TrimSpace(v.(string))
-			} else if strings.Contains(k, "internal_addr") && v.(string) != "" {
-				internalAddr = strings.TrimSpace(v.(string))
-			}
-		}
+		writeAddr := extractPromWriteAddr(ds.SettingsJson)
+		internalAddr := extractPromInternalAddr(ds.SettingsJson)
 
 		po := PromOption{
 			ClusterName:         ds.Name,
@@ -109,10 +138,19 @@ func (pc *PromClientMap) loadFromDatabase() {
 			po.Url = internalAddr
 		}
 
+		var readerCustom *ReaderClientCustomization
+		if pc.ctx != nil && pc.ctx.IsCenter && CenterReaderClientHook != nil {
+			if custom, ok := CenterReaderClientHook(ds, po); ok && custom != nil {
+				readerCustom = custom
+				po.UseCustomReader = true
+				po.ReaderCustomKey = custom.CacheKey
+			}
+		}
+
 		newCluster[dsId] = struct{}{}
 		if pc.IsNil(dsId) {
 			// first time
-			if err = pc.setClientFromPromOption(dsId, po); err != nil {
+			if err = pc.setClientFromPromOptionWithReader(dsId, po, readerCustom); err != nil {
 				logger.Errorf("failed to setClientFromPromOption po:%+v err:%v", po, err)
 				continue
 			}
@@ -124,7 +162,7 @@ func (pc *PromClientMap) loadFromDatabase() {
 
 		localPo, has := PromOptions.Get(dsId)
 		if !has || !localPo.Equal(po) {
-			if err = pc.setClientFromPromOption(dsId, po); err != nil {
+			if err = pc.setClientFromPromOptionWithReader(dsId, po, readerCustom); err != nil {
 				logger.Errorf("failed to setClientFromPromOption: %v", err)
 				continue
 			}
@@ -185,24 +223,47 @@ func (pc *PromClientMap) newWriterClientFromPromOption(po PromOption) (api.Clien
 }
 
 func (pc *PromClientMap) setClientFromPromOption(datasourceId int64, po PromOption) error {
+	return pc.setClientFromPromOptionWithReader(datasourceId, po, nil)
+}
+
+func (pc *PromClientMap) setClientFromPromOptionWithReader(datasourceId int64, po PromOption, custom *ReaderClientCustomization) error {
 	if datasourceId < 0 {
 		return fmt.Errorf("argument clusterName is blank")
 	}
 
-	if po.Url == "" {
-		return fmt.Errorf("prometheus url is blank")
-	}
+	var reader prom.API
+	if custom != nil {
+		if strings.TrimSpace(custom.Address) == "" {
+			return fmt.Errorf("custom prometheus reader address is blank")
+		}
+		readerCli, err := api.NewClient(api.Config{
+			Address:      custom.Address,
+			RoundTripper: custom.RoundTripper,
+		})
+		if err != nil {
+			return fmt.Errorf("failed to newClientFromPromOption: %v", err)
+		}
+		reader = prom.NewAPI(readerCli, prom.ClientOptions{
+			BasicAuthUser: custom.BasicAuthUser,
+			BasicAuthPass: custom.BasicAuthPass,
+			Headers:       custom.Headers,
+		})
+	} else {
+		if po.Url == "" {
+			return fmt.Errorf("prometheus url is blank")
+		}
 
-	readerCli, err := pc.newReaderClientFromPromOption(po)
-	if err != nil {
-		return fmt.Errorf("failed to newClientFromPromOption: %v", err)
-	}
+		readerCli, err := pc.newReaderClientFromPromOption(po)
+		if err != nil {
+			return fmt.Errorf("failed to newClientFromPromOption: %v", err)
+		}
 
-	reader := prom.NewAPI(readerCli, prom.ClientOptions{
-		BasicAuthUser: po.BasicAuthUser,
-		BasicAuthPass: po.BasicAuthPass,
-		Headers:       po.Headers,
-	})
+		reader = prom.NewAPI(readerCli, prom.ClientOptions{
+			BasicAuthUser: po.BasicAuthUser,
+			BasicAuthPass: po.BasicAuthPass,
+			Headers:       po.Headers,
+		})
+	}
 
 	writerCli, err := pc.newWriterClientFromPromOption(po)
 	if err != nil {
