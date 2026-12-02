@@ -444,15 +444,21 @@ func DatasourceCheck(c *gin.Context, ds models.Datasource) error {
 		return fmt.Errorf("failed to create TLS config: %v", err)
 	}
 
+	lang := ""
+	if c != nil && c.Request != nil {
+		lang = c.GetHeader("X-Language")
+	}
+
 	transport, err := dsauth.Wrap(&http.Transport{
 		TLSClientConfig: tlsConfig,
 	}, ds.AuthJson.Config)
 	if err != nil {
-		if authErr := explainAuthError(c.GetHeader("X-Language"), err); authErr != nil {
+		if authErr := explainAuthError(lang, err); authErr != nil {
 			return authErr
 		}
 		return err
 	}
+	defer closeIdleConnections(transport)
 
 	client := &http.Client{
 		Transport: transport,
@@ -508,7 +514,6 @@ func DatasourceCheck(c *gin.Context, ds models.Datasource) error {
 		if err != nil {
 			logger.Errorf("Error creating request: %v", err)
 			if !strings.Contains(ds.HTTPJson.Url, "/loki") {
-				lang := c.GetHeader("X-Language")
 				return newMessageError(i18n.Sprintf(lang, "/loki suffix is miss, please add /loki to the url: %s", ds.HTTPJson.Url+"/loki"))
 			}
 			return fmt.Errorf("request url:%s failed: %v", fullURL, err)
@@ -537,7 +542,7 @@ func DatasourceCheck(c *gin.Context, ds models.Datasource) error {
 	resp, err := client.Do(req.WithContext(checkCtx))
 	if err != nil {
 		logger.Errorf("Error making request: %v\n", err)
-		if authErr := explainAuthError(c.GetHeader("X-Language"), err); authErr != nil {
+		if authErr := explainAuthError(lang, err); authErr != nil {
 			return authErr
 		}
 		return fmt.Errorf("request url:%s failed: %v", fullURL, err)
@@ -547,11 +552,10 @@ func DatasourceCheck(c *gin.Context, ds models.Datasource) error {
 	if resp.StatusCode != 200 {
 		if dsauth.StatusCode(ds.AuthJson.Config, resp.StatusCode) == dsauth.CodeAccessDenied {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-			return explainAccessDenied(c.GetHeader("X-Language"), resp.StatusCode, string(body))
+			return explainAccessDenied(lang, resp.StatusCode, string(body))
 		}
 		logger.Errorf("Error making request: %v\n", resp.StatusCode)
 		if resp.StatusCode == 404 && ds.PluginType == models.LOKI && !strings.Contains(ds.HTTPJson.Url, "/loki") {
-			lang := c.GetHeader("X-Language")
 			return newMessageError(i18n.Sprintf(lang, "/loki suffix is miss, please add /loki to the url: %s", ds.HTTPJson.Url+"/loki"))
 		}
 		body, _ := io.ReadAll(resp.Body)
@@ -651,6 +655,7 @@ func getElasticsearchVersion(ds models.Datasource, timeout time.Duration) (strin
 	if err != nil {
 		return "", err
 	}
+	defer closeIdleConnections(transport)
 
 	client := &http.Client{
 		Timeout:   timeout,

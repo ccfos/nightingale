@@ -21,6 +21,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -79,6 +80,9 @@ func verifySigV4(t *testing.T, r *http.Request, body []byte, creds aws.Credentia
 	cp.Header.Del("X-Amz-Security-Token")
 	if err := v4.NewSigner().SignHTTP(context.Background(), creds, cp, hash, service, region, ts); err != nil {
 		t.Fatal(err)
+	}
+	if cp.URL.RawQuery != r.URL.RawQuery {
+		t.Fatalf("wire RawQuery does not match signed canonical query\n wire: %q\n want: %q", r.URL.RawQuery, cp.URL.RawQuery)
 	}
 	if cp.Header.Get("Authorization") != authz {
 		t.Fatalf("signature mismatch\n got: %s\nwant: %s", authz, cp.Header.Get("Authorization"))
@@ -883,5 +887,86 @@ func TestOAuth2TokenTransportClearsServerNameAndEnforcesCA(t *testing.T) {
 	var hostErr x509.HostnameError
 	if CodeOf(err) != CodeTokenFailed || !errors.As(err, &hostErr) {
 		t.Fatalf("expected CodeTokenFailed with x509.HostnameError for SAN mismatch, got code=%q err=%v", CodeOf(err), err)
+	}
+}
+
+func TestSigV4QueryEncodingMatchesSignedCanonicalQuery(t *testing.T) {
+	creds := aws.Credentials{AccessKeyID: "AKIDEXAMPLE", SecretAccessKey: "secret"}
+	var gotRawQuery, gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotRawQuery = r.URL.RawQuery
+		gotQuery = r.URL.Query().Get("query")
+		if strings.Contains(r.URL.RawQuery, "+") {
+			t.Errorf("wire RawQuery must not contain unescaped '+' (AWS canonicalizes '+' as %%2B): %q", r.URL.RawQuery)
+		}
+		verifySigV4(t, r, nil, creds, "us-west-2", "aps")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	rt, err := Wrap(http.DefaultTransport, Config{Type: TypeSigV4, SigV4: &SigV4Config{
+		Region: "us-west-2", Service: "aps", CredentialType: AWSCredentialKeys,
+		AccessKey: creds.AccessKeyID, SecretKey: creds.SecretAccessKey,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Mirrors url.Values.Encode() in dskit/loki, pkg/prom and browser URLSearchParams:
+	// spaces become '+', repeated keys may be unsorted, and flags like ?v have no '='.
+	params := url.Values{}
+	params.Add("query", `sum by (job) (up + 1)`)
+	params.Add("match[]", "b")
+	params.Add("match[]", "a")
+	origRaw := params.Encode() + "&v"
+
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/query?"+origRaw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := (&http.Client{Transport: rt}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	if req.URL.RawQuery != origRaw {
+		t.Fatalf("caller request URL.RawQuery was mutated: got %q, want %q", req.URL.RawQuery, origRaw)
+	}
+	wantRaw := "match%5B%5D=a&match%5B%5D=b&query=sum%20by%20%28job%29%20%28up%20%2B%201%29&v="
+	if gotRawQuery != wantRaw {
+		t.Fatalf("wire RawQuery = %q, want %q", gotRawQuery, wantRaw)
+	}
+	if gotQuery != `sum by (job) (up + 1)` {
+		t.Fatalf("decoded query = %q", gotQuery)
+	}
+}
+
+func TestSigV4StaticKeysIsolatedFromHostAWSConfigAndDefaultErrorsClassified(t *testing.T) {
+	badCfg := filepath.Join(t.TempDir(), "broken-aws-config")
+	if err := os.WriteFile(badCfg, []byte("[invalid ini without closing bracket\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AWS_CONFIG_FILE", badCfg)
+	t.Setenv("AWS_PROFILE", "missing-profile")
+
+	// Static keys must ignore broken host AWS config/profile, with or without AssumeRole.
+	for _, role := range []string{"", "arn:aws:iam::123456789012:role/query"} {
+		_, err := Wrap(http.DefaultTransport, Config{Type: TypeSigV4, SigV4: &SigV4Config{
+			Region: "us-east-1", CredentialType: AWSCredentialKeys, AccessKey: "AKID", SecretKey: "secret",
+			RoleArn: role,
+		}})
+		if err != nil {
+			t.Fatalf("static keys (role=%q) failed under broken host AWS config: %v", role, err)
+		}
+	}
+
+	// Default chain load failures must be classified as CodeNoCredentials so
+	// DatasourceCheck explains them and dscache evicts stale clients.
+	_, err := Wrap(http.DefaultTransport, Config{Type: TypeSigV4, SigV4: &SigV4Config{
+		Region: "us-east-1", CredentialType: AWSCredentialDefault,
+	}})
+	if CodeOf(err) != CodeNoCredentials {
+		t.Fatalf("default chain config load error code = %q, err = %v", CodeOf(err), err)
 	}
 }

@@ -84,7 +84,7 @@ func (c Config) IsCloud() bool {
 }
 
 func (c Config) Equal(o Config) bool {
-	return reflect.DeepEqual(c.normalized(), o.normalized())
+	return reflect.DeepEqual(c.Normalize(), o.Normalize())
 }
 
 // normalized drops the sub-configs that do not belong to Type, so leftovers
@@ -130,8 +130,10 @@ func (c Config) Normalize() Config {
 			s.AccessKey, s.SecretKey = "", ""
 		}
 		s.RoleArn = strings.TrimSpace(s.RoleArn)
+		s.StsEndpoint = strings.TrimSpace(s.StsEndpoint)
 		if s.RoleArn == "" {
 			s.ExternalId = ""
+			s.StsEndpoint = ""
 		}
 		n.SigV4 = &s
 	case TypeOAuth2:

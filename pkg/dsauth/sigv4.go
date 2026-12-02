@@ -42,7 +42,7 @@ type sigV4RoundTripper struct {
 func newSigV4RoundTripper(base http.RoundTripper, c SigV4Config) (http.RoundTripper, error) {
 	creds, err := NewAWSCredentialsProvider(context.Background(), c)
 	if err != nil {
-		return nil, err
+		return nil, newError(CodeNoCredentials, err)
 	}
 	return &sigV4RoundTripper{
 		base:    base,
@@ -59,15 +59,24 @@ func newSigV4RoundTripper(base http.RoundTripper, c SigV4Config) (http.RoundTrip
 // default chain or static keys, optionally wrapped by AssumeRole. The result
 // is cached and refreshed before expiry.
 func NewAWSCredentialsProvider(ctx context.Context, c SigV4Config) (aws.CredentialsProvider, error) {
-	opts := []func(*config.LoadOptions) error{config.WithRegion(c.Region)}
+	var awsCfg aws.Config
 	if c.CredentialType == AWSCredentialKeys {
-		opts = append(opts, config.WithCredentialsProvider(
-			credentials.NewStaticCredentialsProvider(c.AccessKey, c.SecretKey, "")))
-	}
-
-	awsCfg, err := config.LoadDefaultConfig(ctx, opts...)
-	if err != nil {
-		return nil, fmt.Errorf("load aws config: %w", err)
+		// Build static credentials without LoadDefaultConfig so host AWS_PROFILE
+		// or ~/.aws/config settings cannot break or redirect explicit-key datasources.
+		staticCreds := credentials.NewStaticCredentialsProvider(c.AccessKey, c.SecretKey, "")
+		if c.RoleArn == "" {
+			return staticCreds, nil
+		}
+		awsCfg = aws.Config{
+			Region:      c.Region,
+			Credentials: staticCreds,
+		}
+	} else {
+		var err error
+		awsCfg, err = config.LoadDefaultConfig(ctx, config.WithRegion(c.Region))
+		if err != nil {
+			return nil, fmt.Errorf("load aws config: %w", err)
+		}
 	}
 
 	if c.RoleArn == "" {
@@ -153,6 +162,10 @@ func (rt *sigV4RoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 		return nil, fmt.Errorf("sigv4 sign: %w", err)
 	}
 	r.Host = signReq.Host
+	// SignHTTP rewrites signReq.URL.RawQuery into RFC 3986 form ('+' -> '%20',
+	// sorted values, bare flags -> 'k='); propagate it so the wire query matches
+	// the canonical query string AWS verifies against.
+	r.URL.RawQuery = signReq.URL.RawQuery
 	r.Header.Set("Authorization", signReq.Header.Get("Authorization"))
 	r.Header.Set("X-Amz-Date", signReq.Header.Get("X-Amz-Date"))
 	if tok := signReq.Header.Get("X-Amz-Security-Token"); tok != "" {

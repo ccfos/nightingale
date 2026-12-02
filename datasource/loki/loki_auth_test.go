@@ -53,3 +53,46 @@ func TestLokiCloudAuthViaApplyAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLokiLabelNamesCacheKeyIncludesCloudAuth(t *testing.T) {
+	newLoki := func(auth dsauth.Config) *Loki {
+		t.Helper()
+		ds, err := datasource.GetDatasourceByType(LokiType, map[string]interface{}{
+			"loki.addr": "https://loki.example.com/loki",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		datasource.ApplyAuth(ds, auth)
+		return ds.(*Loki)
+	}
+
+	tenantA := newLoki(dsauth.Config{Type: dsauth.TypeOAuth2, OAuth2: &dsauth.OAuth2Config{
+		ClientId: "tenant-a", ClientSecret: "secret-a", TokenURL: "https://idp.example.com/token",
+	}})
+	tenantB := newLoki(dsauth.Config{Type: dsauth.TypeOAuth2, OAuth2: &dsauth.OAuth2Config{
+		ClientId: "tenant-b", ClientSecret: "secret-b", TokenURL: "https://idp.example.com/token",
+	}})
+	roleA := newLoki(dsauth.Config{Type: dsauth.TypeSigV4, SigV4: &dsauth.SigV4Config{
+		Region: "us-east-1", RoleArn: "arn:aws:iam::111111111111:role/loki",
+	}})
+	roleB := newLoki(dsauth.Config{Type: dsauth.TypeSigV4, SigV4: &dsauth.SigV4Config{
+		Region: "us-east-1", RoleArn: "arn:aws:iam::222222222222:role/loki",
+	}})
+	noneAuth := newLoki(dsauth.Config{})
+	basicTab := newLoki(dsauth.Config{Type: dsauth.TypeBasic})
+
+	key := func(l *Loki) string { return l.labelNamesCacheKey(`{app="api"}`, 1700000000, 1700003600) }
+	if key(tenantA) == key(tenantB) {
+		t.Fatal("distinct OAuth2 identities must not share labelNamesCacheKey")
+	}
+	if key(roleA) == key(roleB) {
+		t.Fatal("distinct SigV4 roles must not share labelNamesCacheKey")
+	}
+	if key(tenantA) == key(noneAuth) {
+		t.Fatal("cloud-auth and unauthenticated Loki datasources must not share labelNamesCacheKey")
+	}
+	if key(noneAuth) != key(basicTab) {
+		t.Fatal("TypeNone and TypeBasic should produce the same labelNamesCacheKey")
+	}
+}
