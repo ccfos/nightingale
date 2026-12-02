@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -116,9 +117,14 @@ func (rt *sigV4RoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 		}
 	}
 
-	// A client-supplied Authorization (e.g. forwarded by the proxy) would be
-	// replaced by the signature anyway; drop it so it cannot be signed over.
-	r.Header.Del("Authorization")
+	// Drop any client/proxy-supplied AWS auth headers before signing so they
+	// cannot be signed over or linger when static keys have no SessionToken.
+	for k := range r.Header {
+		switch strings.ToLower(k) {
+		case "authorization", "x-amz-date", "x-amz-security-token":
+			delete(r.Header, k)
+		}
+	}
 	// The SDK sets this header in a middleware, not in the signer. aoss rejects
 	// requests without it, and aps/es accept it.
 	r.Header.Set("X-Amz-Content-Sha256", payloadHash)
@@ -131,8 +137,26 @@ func (rt *sigV4RoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 		return nil, newError(CodeNoCredentials, err)
 	}
 
-	if err := rt.signer.SignHTTP(r.Context(), creds, r, payloadHash, rt.service, rt.region, rt.now()); err != nil {
+	// Sign only stable required headers (Host, Content-Length, Content-Type and
+	// X-Amz-*) on a header-filtered clone. Otherwise httputil.ReverseProxy's
+	// X-Forwarded-For and ingress/browser headers enter SignedHeaders, and any
+	// downstream proxy/ALB mutation triggers 403 SignatureDoesNotMatch.
+	signReq := r.Clone(r.Context())
+	signReq.Header = make(http.Header)
+	for k, v := range r.Header {
+		lk := strings.ToLower(k)
+		if lk == "content-type" || strings.HasPrefix(lk, "x-amz-") {
+			signReq.Header[k] = append([]string(nil), v...)
+		}
+	}
+	if err := rt.signer.SignHTTP(r.Context(), creds, signReq, payloadHash, rt.service, rt.region, rt.now()); err != nil {
 		return nil, fmt.Errorf("sigv4 sign: %w", err)
+	}
+	r.Host = signReq.Host
+	r.Header.Set("Authorization", signReq.Header.Get("Authorization"))
+	r.Header.Set("X-Amz-Date", signReq.Header.Get("X-Amz-Date"))
+	if tok := signReq.Header.Get("X-Amz-Security-Token"); tok != "" {
+		r.Header.Set("X-Amz-Security-Token", tok)
 	}
 	return rt.base.RoundTrip(r)
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/ccfos/nightingale/v6/dskit/tdengine"
 	"github.com/ccfos/nightingale/v6/models"
 	"github.com/ccfos/nightingale/v6/pkg/ctx"
+	"github.com/ccfos/nightingale/v6/pkg/dsauth"
 	"github.com/ccfos/nightingale/v6/pkg/poster"
 
 	"github.com/toolkits/pkg/logger"
@@ -267,6 +268,11 @@ func PutDatasources(items []datasource.DatasourceInfo, isCenter bool) {
 		ds, err := datasource.GetDatasourceByType(typ, item.Settings)
 		if err != nil {
 			logger.Debugf("get plugin:%+v fail: %v", item, err)
+			continue
+		}
+
+		if err := dsauth.Validate(item.AuthJson.Config); err != nil {
+			logger.Warningf("datasource id=%d name=%s auth validation failed: %v", item.Id, item.Name, err)
 			continue
 		}
 

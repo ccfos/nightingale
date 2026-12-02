@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/ccfos/nightingale/v6/datasource"
+	"github.com/ccfos/nightingale/v6/pkg/dsauth"
 	"github.com/toolkits/pkg/logger"
 )
 
@@ -56,6 +57,11 @@ func (cs *Cache) Put(cate string, dsId int64, ds datasource.Datasource) {
 		// 出现部分初始化状态时不漏关. 注: gorm.Open 内部由 Dialector.Initialize 创建的
 		// *sql.DB 当前架构下无法触达, 那条泄漏需要 InitCli 改为自管 *sql.DB 才能根治.
 		closeIfPossible(cate, dsId, ds, "init failed")
+		// Drop any stale cached client when cloud auth setup itself fails (e.g.
+		// workload identity env missing) so revoked credentials are not reused.
+		if dsauth.CodeOf(err) != "" {
+			cs.Delete(cate, dsId)
+		}
 		return
 	}
 

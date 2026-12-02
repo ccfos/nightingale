@@ -112,6 +112,11 @@ func (pc *PromClientMap) loadFromDatabase() {
 			po.Url = internalAddr
 		}
 
+		if err = dsauth.Validate(po.Auth); err != nil {
+			logger.Errorf("datasource id=%d name=%s auth validation failed: %v", dsId, ds.Name, err)
+			continue
+		}
+
 		newCluster[dsId] = struct{}{}
 		if pc.IsNil(dsId) {
 			// first time
@@ -129,6 +134,10 @@ func (pc *PromClientMap) loadFromDatabase() {
 		if !has || !localPo.Equal(po) {
 			if err = pc.setClientFromPromOption(dsId, po); err != nil {
 				logger.Errorf("failed to setClientFromPromOption: %v", err)
+				// Evict the previous client so an updated datasource whose auth
+				// or transport setup fails does not keep querying with old credentials.
+				pc.Del(dsId)
+				PromOptions.Del(dsId)
 				continue
 			}
 

@@ -3,13 +3,23 @@ package dsauth
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -685,5 +695,193 @@ func TestStatusCode(t *testing.T) {
 	cloud := Config{Type: TypeOAuth2, OAuth2: &OAuth2Config{}}
 	if StatusCode(cloud, 403) != CodeAccessDenied || StatusCode(cloud, 500) != "" || StatusCode(Config{}, 403) != "" {
 		t.Fatal("unexpected classification")
+	}
+}
+
+func TestSigV4ReverseProxyExcludesVolatileHeadersAndStaleToken(t *testing.T) {
+	creds := aws.Credentials{AccessKeyID: "AKIDEXAMPLE", SecretAccessKey: "secret"}
+	payload := "query=up"
+	var upstreamHits int32
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&upstreamHits, 1)
+		body, _ := io.ReadAll(r.Body)
+
+		if got := r.Header.Get("X-Amz-Security-Token"); got != "" {
+			t.Errorf("stale X-Amz-Security-Token was not cleared: %q", got)
+		}
+		if got := r.Header.Get("X-Scope-OrgID"); got != "tenant-a" {
+			t.Errorf("custom header X-Scope-OrgID was dropped: %q", got)
+		}
+
+		authz := r.Header.Get("Authorization")
+		for _, forbidden := range []string{"x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "accept-encoding", "cookie", "x-scope-orgid"} {
+			if strings.Contains(authz, forbidden) {
+				t.Errorf("SignedHeaders must not include %q: %s", forbidden, authz)
+			}
+		}
+
+		// Simulate an intermediate ALB/edge proxy mutating volatile headers
+		// before AWS SigV4 verification.
+		r.Header.Set("X-Forwarded-For", r.Header.Get("X-Forwarded-For")+", 52.0.0.1")
+		r.Header.Set("X-Forwarded-Proto", "https")
+		r.Header.Set("Accept-Encoding", "identity")
+		verifySigV4(t, r, body, creds, "us-west-2", "aps")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	rt, err := Wrap(http.DefaultTransport, Config{Type: TypeSigV4, SigV4: &SigV4Config{
+		Region: "us-west-2", Service: "aps", CredentialType: AWSCredentialKeys,
+		AccessKey: creds.AccessKeyID, SecretKey: creds.SecretAccessKey,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.Transport = rt
+	proxySrv := httptest.NewServer(proxy)
+	defer proxySrv.Close()
+
+	req, _ := http.NewRequest(http.MethodPost, proxySrv.URL+"/api/v1/query", strings.NewReader(payload))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Authorization", "Bearer n9e-session")
+	req.Header.Set("X-Amz-Security-Token", "stale-client-token")
+	req.Header.Set("X-Amz-Date", "20200101T000000Z")
+	req.Header.Set("X-Forwarded-For", "10.0.0.1")
+	req.Header.Set("X-Forwarded-Proto", "http")
+	req.Header.Set("X-Forwarded-Host", "n9e.internal")
+	req.Header.Set("Accept-Encoding", "gzip, deflate")
+	req.Header.Set("Cookie", "session=abc")
+	req.Header.Set("X-Scope-OrgID", "tenant-a")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("proxy status = %d, want 200", resp.StatusCode)
+	}
+	if atomic.LoadInt32(&upstreamHits) != 1 {
+		t.Fatalf("upstreamHits = %d, want 1", upstreamHits)
+	}
+}
+
+func newSelfSignedTLSServer(t *testing.T, dnsNames []string, ips []net.IP, h http.Handler) (*httptest.Server, *x509.Certificate) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "test-idp"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		DNSNames:              dnsNames,
+		IPAddresses:           ips,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(h)
+	srv.TLS = &tls.Config{
+		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}},
+	}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv, cert
+}
+
+func TestOAuth2TokenTransportClearsServerNameAndEnforcesCA(t *testing.T) {
+	tokenHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"access_token":"tls-tok","token_type":"bearer","expires_in":3600}`)
+	})
+	tokenSrv, trustedCert := newSelfSignedTLSServer(t, nil, []net.IP{net.ParseIP("127.0.0.1")}, tokenHandler)
+	untrustedSrv, _ := newSelfSignedTLSServer(t, nil, []net.IP{net.ParseIP("127.0.0.1")}, tokenHandler)
+	wrongHostSrv, wrongHostCert := newSelfSignedTLSServer(t, []string{"other.internal"}, nil, tokenHandler)
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer tls-tok" {
+			t.Errorf("Authorization = %q, want Bearer tls-tok", got)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	roots := x509.NewCertPool()
+	roots.AddCert(trustedCert)
+	roots.AddCert(wrongHostCert)
+
+	// Datasource transport pins ServerName to an internal datasource host that
+	// does not match tokenSrv's 127.0.0.1 certificate.
+	base := &http.Transport{
+		TLSClientConfig: &tls.Config{
+			RootCAs:    roots,
+			ServerName: "datasource.internal",
+		},
+	}
+
+	rt, err := Wrap(base, Config{Type: TypeOAuth2, OAuth2: &OAuth2Config{
+		ClientId: "cid", ClientSecret: "csecret", TokenURL: tokenSrv.URL,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeIdle(rt)
+
+	resp, err := (&http.Client{Transport: rt}).Get(upstream.URL)
+	if err != nil {
+		t.Fatalf("OAuth2 token request with custom ServerName/CA failed: %v", err)
+	}
+	resp.Body.Close()
+	if base.TLSClientConfig.ServerName != "datasource.internal" {
+		t.Fatalf("base transport TLSClientConfig.ServerName was mutated: %q", base.TLSClientConfig.ServerName)
+	}
+
+	// An IdP certificate signed by neither the custom CA nor system roots must still be rejected.
+	badRT, err := Wrap(base, Config{Type: TypeOAuth2, OAuth2: &OAuth2Config{
+		ClientId: "cid", ClientSecret: "csecret", TokenURL: untrustedSrv.URL,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeIdle(badRT)
+
+	_, err = (&http.Client{Transport: badRT}).Get(upstream.URL)
+	if CodeOf(err) != CodeTokenFailed {
+		t.Fatalf("expected CodeTokenFailed for untrusted token server cert, got code=%q err=%v", CodeOf(err), err)
+	}
+
+	// Even when the cert is trusted by customRoots, a SAN mismatch against the
+	// IP literal TokenURL must still be rejected.
+	wrongHostRT, err := Wrap(base, Config{Type: TypeOAuth2, OAuth2: &OAuth2Config{
+		ClientId: "cid", ClientSecret: "csecret", TokenURL: wrongHostSrv.URL,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeIdle(wrongHostRT)
+
+	_, err = (&http.Client{Transport: wrongHostRT}).Get(upstream.URL)
+	var hostErr x509.HostnameError
+	if CodeOf(err) != CodeTokenFailed || !errors.As(err, &hostErr) {
+		t.Fatalf("expected CodeTokenFailed with x509.HostnameError for SAN mismatch, got code=%q err=%v", CodeOf(err), err)
 	}
 }
