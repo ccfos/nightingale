@@ -68,6 +68,35 @@ func TestDatasourceCheckExplainsAccessDenied(t *testing.T) {
 	err := DatasourceCheck(testGinContext(), ds)
 	require.Error(t, err)
 	require.True(t, strings.HasPrefix(err.Error(), "["+dsauth.CodeAccessDenied+"]"), err.Error())
+	require.NotContains(t, err.Error(), "credentials were accepted")
+}
+
+func TestDatasourceCheckExplainsSigV4SignatureRejected(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"message":"The request signature we calculated does not match the signature you provided."}`)
+	}))
+	t.Cleanup(upstream.Close)
+
+	ds := models.Datasource{
+		PluginType: models.PROMETHEUS,
+		HTTPJson:   models.HTTP{Url: upstream.URL},
+		AuthJson: models.Auth{Config: dsauth.Config{
+			Type: dsauth.TypeSigV4,
+			SigV4: &dsauth.SigV4Config{
+				Region:         "us-east-1",
+				Service:        "aps",
+				CredentialType: dsauth.AWSCredentialKeys,
+				AccessKey:      "AKIAEXAMPLE",
+				SecretKey:      "wrong-secret",
+			},
+		}},
+	}
+	err := DatasourceCheck(testGinContext(), ds)
+	require.Error(t, err)
+	require.True(t, strings.HasPrefix(err.Error(), "["+dsauth.CodeAccessDenied+"]"), err.Error())
+	require.Contains(t, err.Error(), "check the credentials/signature")
+	require.NotContains(t, err.Error(), "credentials were accepted")
 }
 
 func TestDatasourceCheckExplainsTokenFailure(t *testing.T) {

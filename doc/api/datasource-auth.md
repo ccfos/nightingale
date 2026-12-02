@@ -109,7 +109,7 @@ A failed connection test returns `{"error": "[<code>] <message>"}`. The code pre
 | `no_credentials` | The process has no usable ambient identity. |
 | `assume_role_failed` | AssumeRole was rejected (trust policy, external ID). |
 | `token_failed` | OAuth2 / Azure token could not be obtained. |
-| `access_denied` | The upstream answered 401/403: the identity lacks permission. |
+| `access_denied` | The upstream answered 401/403: credentials/signature were rejected or the identity lacks permission. |
 
 Use `force_save: true` to save without a connection test, e.g. when only the alert engines have the identity.
 

@@ -54,5 +54,5 @@ func explainAuthError(lang string, err error) error {
 
 func explainAccessDenied(lang string, status int, body string) error {
 	return newMessageError("[" + dsauth.CodeAccessDenied + "] " + i18n.Sprintf(lang,
-		"credentials were accepted but access is denied (HTTP %d), grant the identity query permission on the datasource, e.g. aps:QueryMetrics or Monitoring Data Reader: %s", status, sanitizeDsError(body)))
+		"authentication failed or access is denied by the datasource (HTTP %d); check the credentials/signature and ensure the identity has query permission (e.g. aps:QueryMetrics or Monitoring Data Reader): %s", status, sanitizeDsError(body)))
 }
