@@ -99,14 +99,21 @@ func (rt *sigV4RoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	// encoding; otherwise Go's http.Transport omits Content-Length on the wire
 	// while the SigV4 signer signs content-length whenever r.ContentLength > 0.
 	r.TransferEncoding = nil
-	if body != nil {
+	if len(body) > 0 {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
 		r.GetBody = func() (io.ReadCloser, error) {
 			return io.NopCloser(bytes.NewReader(body)), nil
 		}
 	} else {
+		// Go's http.Transport falls back to Transfer-Encoding: chunked for
+		// POST/PUT/PATCH when ContentLength == 0 and Body is a non-nil reader
+		// other than http.NoBody (e.g. an empty io.MultiReader from dsProxy).
+		r.Body = http.NoBody
 		r.ContentLength = 0
+		r.GetBody = func() (io.ReadCloser, error) {
+			return http.NoBody, nil
+		}
 	}
 
 	// A client-supplied Authorization (e.g. forwarded by the proxy) would be
@@ -144,6 +151,9 @@ func hashBody(req *http.Request) (string, []byte, error) {
 	}
 	if len(body) > maxSignedBody {
 		return "", nil, fmt.Errorf("request body exceeds %d bytes, too large to sign", maxSignedBody)
+	}
+	if len(body) == 0 {
+		return emptyPayloadHash, nil, nil
 	}
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:]), body, nil

@@ -284,11 +284,11 @@ func validate(c Config, p Policy) error {
 // is re-checked here so that tightening it also stops existing datasources.
 func Wrap(base http.RoundTripper, c Config) (http.RoundTripper, error) {
 	c = c.Normalize()
-	if !c.IsCloud() {
-		return base, nil
-	}
 	if err := validate(c, GetPolicy()); err != nil {
 		return nil, err
+	}
+	if !c.IsCloud() {
+		return base, nil
 	}
 	if base == nil {
 		base = http.DefaultTransport

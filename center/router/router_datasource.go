@@ -455,8 +455,6 @@ func DatasourceCheck(c *gin.Context, ds models.Datasource) error {
 	}
 
 	client := &http.Client{
-		// 必须有超时：不可达地址会一直挂住「测试连通性并保存」这个请求
-		Timeout:   10 * time.Second,
 		Transport: transport,
 	}
 
@@ -525,7 +523,18 @@ func DatasourceCheck(c *gin.Context, ds models.Datasource) error {
 		req.Header.Set(k, v)
 	}
 
-	resp, err := client.Do(req)
+	// Cap the connectivity check via req.Context instead of http.Client.Timeout:
+	// Client.Timeout wraps errors in an un-unwrappable httpError (hiding
+	// *dsauth.Error from explainAuthError), while context timeout also cancels
+	// promptly when the caller disconnects.
+	parentCtx := context.Background()
+	if c != nil && c.Request != nil {
+		parentCtx = c.Request.Context()
+	}
+	checkCtx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
+	defer cancel()
+
+	resp, err := client.Do(req.WithContext(checkCtx))
 	if err != nil {
 		logger.Errorf("Error making request: %v\n", err)
 		if authErr := explainAuthError(c.GetHeader("X-Language"), err); authErr != nil {

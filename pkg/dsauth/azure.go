@@ -71,16 +71,14 @@ func newAzureCredential(c AzureConfig) (azcore.TokenCredential, error) {
 	return nil, fmt.Errorf("unknown azure credential_type %q", c.CredentialType)
 }
 
-// azureTokenSource adapts an azcore credential to oauth2.TokenSource so the
+// azureTokenSource adapts an azcore credential to tokenFetcher so the
 // shared tokenRoundTripper can cache and refresh it.
 type azureTokenSource struct {
 	cred  azcore.TokenCredential
 	scope string
 }
 
-func (s *azureTokenSource) Token() (*oauth2.Token, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), tokenRequestTimeout)
-	defer cancel()
+func (s *azureTokenSource) Token(ctx context.Context) (*oauth2.Token, error) {
 	tok, err := s.cred.GetToken(ctx, policy.TokenRequestOptions{Scopes: []string{s.scope}})
 	if err != nil {
 		return nil, err

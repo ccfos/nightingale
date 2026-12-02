@@ -1,12 +1,15 @@
 package router
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ccfos/nightingale/v6/models"
 	"github.com/ccfos/nightingale/v6/pkg/ctx"
@@ -79,6 +82,29 @@ func TestDatasourceCheckExplainsTokenFailure(t *testing.T) {
 			ClientId: "c", ClientSecret: "s", TokenURL: tokenSrv.URL}}},
 	}
 	err := DatasourceCheck(testGinContext(), ds)
+	require.Error(t, err)
+	require.True(t, strings.HasPrefix(err.Error(), "["+dsauth.CodeTokenFailed+"]"), err.Error())
+}
+
+func TestDatasourceCheckClassifiesTokenTimeout(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(tokenSrv.Close)
+
+	c := testGinContext()
+	reqCtx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	c.Request = c.Request.WithContext(reqCtx)
+
+	ds := models.Datasource{
+		PluginType: models.PROMETHEUS,
+		HTTPJson:   models.HTTP{Url: "http://127.0.0.1:1"},
+		AuthJson: models.Auth{Config: dsauth.Config{Type: dsauth.TypeOAuth2, OAuth2: &dsauth.OAuth2Config{
+			ClientId: "c", ClientSecret: "s", TokenURL: tokenSrv.URL}}},
+	}
+	err := DatasourceCheck(c, ds)
 	require.Error(t, err)
 	require.True(t, strings.HasPrefix(err.Error(), "["+dsauth.CodeTokenFailed+"]"), err.Error())
 }

@@ -78,14 +78,14 @@ func (a Auth) Normalize() Auth {
 // custom Authorization header, which it would silently override.
 func (ds *Datasource) VerifyAuth() error {
 	ds.AuthJson = ds.AuthJson.Normalize()
+	if err := dsauth.Validate(ds.AuthJson.Config); err != nil {
+		return err
+	}
 	if !ds.AuthJson.IsCloud() {
 		return nil
 	}
 	if hasAuthorizationHeader(ds.HTTPJson.Headers) || settingsHasAuthorizationHeader(ds.SettingsJson) {
 		return errors.New("custom Authorization header conflicts with the selected auth type, remove the header")
-	}
-	if err := dsauth.Validate(ds.AuthJson.Config); err != nil {
-		return err
 	}
 	// Plugins that keep Basic Auth in settings (os.basic / victorialogs.basic)
 	// should not retain old Basic passwords once switched to cloud auth.

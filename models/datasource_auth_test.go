@@ -76,6 +76,16 @@ func TestDatasourceVerifyValidatesCloudAuth(t *testing.T) {
 	require.ErrorContains(t, ds.Verify(), "region")
 }
 
+func TestDatasourceVerifyRejectsUnknownAuthType(t *testing.T) {
+	for _, typ := range []string{"kerberos", "oauth", "azuread"} {
+		ds := cloudAuthDatasource(dsauth.Config{
+			Type:  typ,
+			Azure: &dsauth.AzureConfig{TenantId: "t", ClientId: "c", ClientSecret: "azure-secret"},
+		})
+		require.ErrorContains(t, ds.Verify(), "unknown auth type", "type=%q", typ)
+	}
+}
+
 func TestDatasourceSecretsNotLeakedWithCloudAuth(t *testing.T) {
 	configs := []dsauth.Config{
 		{Type: dsauth.TypeSigV4, SigV4: &dsauth.SigV4Config{Region: "r", CredentialType: dsauth.AWSCredentialKeys, AccessKey: "AKID", SecretKey: "aws-secret"}},

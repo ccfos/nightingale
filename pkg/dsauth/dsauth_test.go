@@ -1,6 +1,7 @@
 package dsauth
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -174,6 +175,42 @@ func TestSigV4ChunkedBodyClearsTransferEncoding(t *testing.T) {
 	}
 }
 
+func TestSigV4EmptyNonNilPostBodyAvoidsChunkedEncoding(t *testing.T) {
+	creds := aws.Credentials{AccessKeyID: "AKIDEXAMPLE", SecretAccessKey: "secret"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if len(r.TransferEncoding) != 0 {
+			t.Fatalf("expected fixed-length empty body without chunked TransferEncoding, got %v", r.TransferEncoding)
+		}
+		if r.ContentLength != 0 {
+			t.Fatalf("ContentLength = %d, want 0", r.ContentLength)
+		}
+		if len(body) != 0 {
+			t.Fatalf("body = %q, want empty", body)
+		}
+		verifySigV4(t, r, nil, creds, "us-west-2", "aoss")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	rt, err := Wrap(http.DefaultTransport, Config{Type: TypeSigV4, SigV4: &SigV4Config{
+		Region: "us-west-2", Service: "aoss", CredentialType: AWSCredentialKeys,
+		AccessKey: creds.AccessKeyID, SecretKey: creds.SecretAccessKey,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Mirrors dsProxy's logProxyAccess, which wraps even an empty POST body in io.MultiReader.
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/_refresh", io.NopCloser(io.MultiReader(bytes.NewReader(nil), http.NoBody)))
+	req.ContentLength = 0
+
+	resp, err := (&http.Client{Transport: rt}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+}
+
 const assumeRoleResponse = `<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
   <AssumeRoleResult>
     <Credentials>
@@ -313,6 +350,190 @@ func TestOAuth2TokenFailureIsClassified(t *testing.T) {
 	}
 }
 
+func TestOAuth2TokenFetchRespectsRequestTimeout(t *testing.T) {
+	canceled := make(chan struct{}, 2)
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Drain the POST body so Go's HTTP/1.1 server starts backgroundRead
+		// and detects client disconnect via r.Context().Done().
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+		select {
+		case canceled <- struct{}{}:
+		default:
+		}
+	}))
+	defer tokenSrv.Close()
+
+	rt, err := Wrap(nil, Config{Type: TypeOAuth2, OAuth2: &OAuth2Config{
+		ClientId: "c", ClientSecret: "s", TokenURL: tokenSrv.URL,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Context timeout preserves *dsauth.Error and cancels the upstream token call.
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:1/", nil)
+	start := time.Now()
+	_, err = (&http.Client{Transport: rt}).Do(req)
+	if err == nil {
+		t.Fatal("expected timeout error")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("token fetch ignored request context timeout, took %v", elapsed)
+	}
+	if CodeOf(err) != CodeTokenFailed || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("code = %q, err = %v", CodeOf(err), err)
+	}
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream token request was not canceled after context timeout")
+	}
+
+	// http.Client.Timeout also aborts promptly and cancels the upstream token call.
+	start = time.Now()
+	_, err = (&http.Client{Transport: rt, Timeout: 80 * time.Millisecond}).Get("http://127.0.0.1:1/")
+	if err == nil {
+		t.Fatal("expected client timeout error")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("token fetch ignored client timeout, took %v", elapsed)
+	}
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream token request was not canceled after client timeout")
+	}
+}
+
+type blockingAzureCred struct {
+	calls    int32
+	started  chan struct{}
+	canceled chan struct{}
+	release  chan struct{}
+}
+
+func (b *blockingAzureCred) GetToken(ctx context.Context, _ policy.TokenRequestOptions) (azcore.AccessToken, error) {
+	atomic.AddInt32(&b.calls, 1)
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	select {
+	case <-b.release:
+		return azcore.AccessToken{Token: "aad-token", ExpiresOn: time.Now().Add(time.Hour)}, nil
+	case <-ctx.Done():
+		select {
+		case b.canceled <- struct{}{}:
+		default:
+		}
+		return azcore.AccessToken{}, ctx.Err()
+	}
+}
+
+func TestAzureTokenFetchRespectsContextAndSharesConcurrentRefresh(t *testing.T) {
+	// Sole waiter cancels -> returns promptly and cancels upstream GetToken.
+	soleCred := &blockingAzureCred{
+		started:  make(chan struct{}, 1),
+		canceled: make(chan struct{}, 1),
+		release:  make(chan struct{}),
+	}
+	soleRT := newTokenRoundTripperWithCode(http.DefaultTransport, &azureTokenSource{
+		cred: soleCred, scope: AzureDefaultScope(AzurePublic),
+	}, CodeNoCredentials)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:1/", nil)
+	start := time.Now()
+	_, err := soleRT.RoundTrip(req)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("azure token fetch ignored request context, took %v", elapsed)
+	}
+	if CodeOf(err) != CodeNoCredentials || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("unexpected error: code=%q err=%v", CodeOf(err), err)
+	}
+	select {
+	case <-soleCred.canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream Azure GetToken was not canceled after sole caller timed out")
+	}
+
+	// Two concurrent callers share one refresh: canceling the first must not abort the second.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer aad-token" {
+			t.Errorf("Authorization = %q", r.Header.Get("Authorization"))
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	sharedCred := &blockingAzureCred{
+		started:  make(chan struct{}, 1),
+		canceled: make(chan struct{}, 1),
+		release:  make(chan struct{}),
+	}
+	sharedRT := newTokenRoundTripperWithCode(http.DefaultTransport, &azureTokenSource{
+		cred: sharedCred, scope: AzureDefaultScope(AzurePublic),
+	}, CodeNoCredentials)
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	err1Ch := make(chan error, 1)
+	go func() {
+		r, _ := http.NewRequestWithContext(ctx1, http.MethodGet, srv.URL, nil)
+		_, e := sharedRT.RoundTrip(r)
+		err1Ch <- e
+	}()
+	<-sharedCred.started
+
+	err2Ch := make(chan error, 1)
+	go func() {
+		r, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
+		resp, e := sharedRT.RoundTrip(r)
+		if resp != nil {
+			resp.Body.Close()
+		}
+		err2Ch <- e
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		sharedRT.mu.Lock()
+		waiters := 0
+		if sharedRT.inFlight != nil {
+			waiters = sharedRT.inFlight.waiters
+		}
+		sharedRT.mu.Unlock()
+		if waiters == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("second caller did not attach to in-flight refresh")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	cancel1()
+	if err1 := <-err1Ch; !errors.Is(err1, context.Canceled) {
+		t.Fatalf("caller 1 err = %v, want context.Canceled", err1)
+	}
+	select {
+	case <-sharedCred.canceled:
+		t.Fatal("shared refresh must not be canceled while another caller is still waiting")
+	default:
+	}
+
+	close(sharedCred.release)
+	if err2 := <-err2Ch; err2 != nil {
+		t.Fatalf("caller 2 failed: %v", err2)
+	}
+	if calls := atomic.LoadInt32(&sharedCred.calls); calls != 1 {
+		t.Fatalf("GetToken calls = %d, want 1", calls)
+	}
+}
+
 type fakeAzureCred struct {
 	calls  int32
 	scopes []string
@@ -435,6 +656,14 @@ func TestValidateAndPolicy(t *testing.T) {
 	SetPolicy(Policy{DisableAmbientCredentials: true})
 	if _, err := Wrap(nil, sig(SigV4Config{Region: "r"})); err == nil {
 		t.Fatal("Wrap should enforce policy")
+	}
+
+	// Wrap must also reject unknown auth types instead of silently falling back to base.
+	SetPolicy(Policy{})
+	for _, typ := range []string{"kerberos", "azuread", "oauth"} {
+		if _, err := Wrap(nil, Config{Type: typ}); err == nil || !strings.Contains(err.Error(), "unknown auth type") {
+			t.Fatalf("Wrap(%q) err = %v, want unknown auth type", typ, err)
+		}
 	}
 }
 
