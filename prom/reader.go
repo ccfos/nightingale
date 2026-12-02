@@ -1,6 +1,7 @@
 package prom
 
 import (
+	"crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
@@ -162,15 +163,7 @@ func (pc *PromClientMap) newReaderClientFromPromOption(po PromOption) (api.Clien
 		return nil, fmt.Errorf("failed to create TLS config: %v", err)
 	}
 
-	rt, err := dsauth.Wrap(&http.Transport{
-		TLSClientConfig: tlsConfig,
-		Proxy:           http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout: time.Duration(po.DialTimeout) * time.Millisecond,
-		}).DialContext,
-		ResponseHeaderTimeout: time.Duration(po.Timeout) * time.Millisecond,
-		MaxIdleConnsPerHost:   po.MaxIdleConnsPerHost,
-	}, po.Auth)
+	rt, err := dsauth.Wrap(newPromTransport(po, tlsConfig), po.Auth)
 	if err != nil {
 		return nil, err
 	}
@@ -187,15 +180,7 @@ func (pc *PromClientMap) newWriterClientFromPromOption(po PromOption) (api.Clien
 		return nil, fmt.Errorf("failed to create TLS config: %v", err)
 	}
 
-	rt, err := dsauth.Wrap(&http.Transport{
-		TLSClientConfig: tlsConfig,
-		Proxy:           http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout: time.Duration(po.DialTimeout) * time.Millisecond,
-		}).DialContext,
-		ResponseHeaderTimeout: time.Duration(po.Timeout) * time.Millisecond,
-		MaxIdleConnsPerHost:   po.MaxIdleConnsPerHost,
-	}, po.Auth)
+	rt, err := dsauth.Wrap(newPromTransport(po, tlsConfig), po.Auth)
 	if err != nil {
 		return nil, err
 	}
@@ -204,6 +189,25 @@ func (pc *PromClientMap) newWriterClientFromPromOption(po PromOption) (api.Clien
 		Address:      po.WriteAddr,
 		RoundTripper: rt,
 	})
+}
+
+// promIdleConnTimeout retires pooled connections before common server-side
+// idle timeouts (VictoriaMetrics 60s, nginx 75s). Otherwise a connection idle
+// for exactly that long can be reused just as the server closes it, and the
+// query POST, which Go does not retry, fails with "connection reset by peer".
+const promIdleConnTimeout = 30 * time.Second
+
+func newPromTransport(po PromOption, tlsConfig *tls.Config) *http.Transport {
+	return &http.Transport{
+		TLSClientConfig: tlsConfig,
+		Proxy:           http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout: time.Duration(po.DialTimeout) * time.Millisecond,
+		}).DialContext,
+		ResponseHeaderTimeout: time.Duration(po.Timeout) * time.Millisecond,
+		MaxIdleConnsPerHost:   po.MaxIdleConnsPerHost,
+		IdleConnTimeout:       promIdleConnTimeout,
+	}
 }
 
 func (pc *PromClientMap) setClientFromPromOption(datasourceId int64, po PromOption) error {

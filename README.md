@@ -10,10 +10,13 @@
 
 <p align="center">
   <a href="https://github.com/ccfos/nightingale/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/ccfos/nightingale" /></a>
+  <a href="https://pkg.go.dev/github.com/ccfos/nightingale/v6"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/ccfos/nightingale/v6.svg" /></a>
+  <a href="https://coveralls.io/github/ccfos/nightingale?branch=main"><img alt="Coverage status" src="https://coveralls.io/repos/github/ccfos/nightingale/badge.svg?branch=main" /></a>
   <a href="LICENSE"><img alt="Apache-2.0 license" src="https://img.shields.io/badge/license-Apache--2.0-blue" /></a>
   <a href="https://github.com/ccfos/nightingale/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/ccfos/nightingale" /></a>
   <a href="https://hub.docker.com/r/flashcatcloud/nightingale"><img alt="Docker pulls" src="https://img.shields.io/docker/pulls/flashcatcloud/nightingale" /></a>
-  <a href="https://join.slack.com/t/n9e/shared_invite/zt-480klxytf-P9qm3C1M87kDmRPp_H30Kw"><img alt="Join the Nightingale Slack community" src="https://img.shields.io/badge/Slack-join%20the%20community-brightgreen" /></a>
+  <a href="https://n9e.slack.com/join/shared_invite/zt-4ejx42fd0-S9aVULH4FTdH~jEAz80U7g"><img alt="Join the Nightingale Slack community" src="https://img.shields.io/badge/Slack-join%20the%20community-brightgreen" /></a>
+  <a href="https://glama.ai/mcp/servers/ccfos/nightingale"><img alt="ccfos/nightingale MCP server" src="https://glama.ai/mcp/servers/ccfos/nightingale/badges/score.svg" /></a>
 </p>
 
 <p align="center">
@@ -24,7 +27,7 @@
   <a href="#community">Community</a>
 </p>
 
-[English](README.md) | [中文](README_zh.md)
+[English](README.md) | [中文](README_zh.md) | [日本語](README_ja.md)
 
 Nightingale brings alert rules, event processing, and notification routing into one place. Connect Prometheus, VictoriaMetrics, Elasticsearch, Loki, ClickHouse, and other data sources you already run, then deliver alerts to Slack, PagerDuty, and your team's existing tools.
 
@@ -108,6 +111,78 @@ Configure a model endpoint to get started. The agent supports OpenAI-compatible 
 - **MCP** lets external assistants call Nightingale's tools. The server runs inside Nightingale at `/mcp`, exposes read tools by default, and applies the caller's existing API permissions. Write tools require explicit configuration. See [MCP setup](doc/api/mcp-server.md).
 - **A2A** lets another agent delegate a task to Nightingale's built-in agent. See [A2A integration](doc/api/a2a-integration.md).
 
+### Cursor plugin
+
+This repository also contains a Cursor plugin that connects to the built-in MCP
+server of your own Nightingale deployment. The plugin uses Streamable HTTP and
+the same permissions as your Nightingale account.
+
+**Prepare Nightingale.** Enable `[HTTP.TokenAuth].Enable`, leave
+`[HTTP.A2A].Disable` and `DisableMCP` unset or `false`, and create a personal token
+under **Profile → Token management**. Some Docker Compose examples disable token
+authentication; check the configuration you actually deploy. See
+[MCP setup](doc/api/mcp-server.md) for the server configuration.
+
+**Install from a repository.** In Cursor, open **Customize → Plugins → Add →
+From Local Repository** and select a checkout containing these plugin files.
+The `n9e` marketplace exposes one plugin, `nightingale`; choose **Add** to install
+it. `.cursor-plugin/marketplace.json` provides the repository installation entry.
+Repository imports use a Git revision, so commit the plugin files in the checkout
+before importing it. This also works before a public Marketplace listing exists.
+
+To test uncommitted changes, copy the plugin configuration under Cursor's local
+plugin directory instead. On macOS or Linux, run these commands from the
+repository root:
+
+```bash
+mkdir -p ~/.cursor/plugins/local/nightingale/.cursor-plugin
+cp .cursor-plugin/plugin.json ~/.cursor/plugins/local/nightingale/.cursor-plugin/
+cp mcp.json ~/.cursor/plugins/local/nightingale/
+```
+
+Use a different folder name if another local plugin already uses that path.
+Cursor skips local-plugin symlinks pointing outside `~/.cursor/plugins/local`.
+Restart Cursor or run **Developer: Reload Window**, then open
+**Customize** and check that the Nightingale plugin and its MCP server appear.
+This local installation does not depend on a Marketplace listing.
+
+**Configure your instance.** Open **Customize → Plugins → nightingale →
+Configure** and set the variables below. For a team-distributed plugin, an
+administrator sets them under **Dashboard → Plugins → Configure**:
+
+| Variable | Value |
+| --- | --- |
+| `N9E_MCP_URL` | The full endpoint, such as `https://n9e.example.com/mcp`. Include `/mcp`; use the instance address reachable from the client. |
+| `N9E_TOKEN` | Your Nightingale personal token, sent as `X-User-Token`. |
+
+For a local Nightingale process, the endpoint is normally
+`http://127.0.0.1:17000/mcp`. Use HTTPS for remote connections. The manifest
+declares only the configuration fields; `mcp.json` contains placeholders. Keep
+the actual token in your own Cursor configuration, not in this repository.
+Team-distributed plugin variables are shared by the team; choose the
+Nightingale account and permissions for that shared connection accordingly.
+
+**Verify the connection.** In **Customize**, enable the plugin's MCP server and
+check that it connects. Cursor prefixes plugin MCP names, so it may appear as
+`plugin-nightingale-nightingale`. If it stays at **Connecting** after you save
+the variables, open the MCP entry and choose **Reload**. List its tools, then ask:
+
+> List the business groups I can access in Nightingale.
+
+> Which alerts are firing right now? Group them by severity.
+
+The results should match what the same user can see in Nightingale. Read tools
+are enabled by default; server-side write-tool configuration is described in
+[MCP setup](doc/api/mcp-server.md#tools-and-permissions). A `401` response means
+the token is missing, invalid, or token authentication is disabled. A `404`
+usually means the endpoint or reverse-proxy route is wrong; it must be `/mcp`,
+not `/api/n9e/mcp`.
+
+For direct client configuration or OAuth, see
+[MCP setup](doc/api/mcp-server.md). Plugin structure, configuration variables and
+local installation follow the [Cursor plugin reference](https://cursor.com/docs/reference/plugins)
+and [local development guide](https://cursor.com/docs/plugins#test-plugins-locally).
+
 ## Product screenshots
 
 Manage alert rules by data source and business group:
@@ -154,11 +229,11 @@ Questions, bug reports, documentation improvements, and contributions are welcom
 
 - [GitHub Discussions](https://github.com/ccfos/nightingale/discussions) — ask questions and share ideas.
 - [GitHub Issues](https://github.com/ccfos/nightingale/issues) — report bugs and request features. Include the version, deployment method, and steps to reproduce.
-- [Slack](https://join.slack.com/t/n9e/shared_invite/zt-480klxytf-P9qm3C1M87kDmRPp_H30Kw) — join the community.
+- [Slack](https://n9e.slack.com/join/shared_invite/zt-4ejx42fd0-S9aVULH4FTdH~jEAz80U7g) — join the community.
 - [Adopter reports](https://github.com/ccfos/nightingale/issues/897) — see how others use Nightingale and share your own experience.
 - [Security policy](SECURITY.md) — report vulnerabilities privately and check version support.
 
-For substantial changes, open an issue to discuss the approach before submitting a pull request. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+Before submitting a pull request, read the [contributing guide](CONTRIBUTING.md): code changes are discussed in an issue first and must be verified on a running instance. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 Nightingale was originally developed at DiDi and donated to CCF ODC in 2022. Learn about [project governance](doc/community-governance.md), [committers](doc/committers.md), and [contributors](https://github.com/ccfos/nightingale/graphs/contributors).
 
@@ -174,6 +249,4 @@ Nightingale was originally developed at DiDi and donated to CCF ODC in 2022. Lea
 
 Nightingale is available under the [Apache License 2.0](LICENSE).
 
-<img referrerpolicy="no-referrer-when-downgrade" src="https://static.scarf.sh/a.png?x-pxid=3f539666-22f5-468d-914d-1e344945d3d8" alt="" />
-
-![](https://gettrack.link/p/h7tXLNpu)
+<img referrerpolicy="no-referrer-when-downgrade" src="https://play.n9e.io/stats/p/qD3jn0con" alt="" />
