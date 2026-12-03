@@ -70,17 +70,18 @@ type A2AConfig struct {
 }
 
 type RSAConfig struct {
-	OpenRSA                    bool
-	RSAPublicKey               []byte
-	RSAPublicKeyPath           string
-	RSAPrivateKey              []byte
-	RSAPrivateKeyPath          string
-	RSAPassWord                string
-	PasswordEnvelope           *secu.PasswordEnvelopeKey `toml:"-" json:"-"`
-	LoginReplayEntriesPerShard int
-	WriteReplayEntriesPerShard int
-	TrustedLoginProxies        []string
-	loginProxyRanges           []netip.Prefix
+	OpenRSA                         bool
+	RSAPublicKey                    []byte
+	RSAPublicKeyPath                string
+	RSAPrivateKey                   []byte
+	RSAPrivateKeyPath               string
+	RSAPassWord                     string
+	PasswordEnvelope                *secu.PasswordEnvelopeKey `toml:"-" json:"-"`
+	LoginReplayEntriesPerShard      int
+	WriteReplayEntriesPerShard      int
+	TrustedLoginProxies             []string
+	LoginRequestsPerSourcePerSecond int
+	loginProxyRanges                []netip.Prefix
 }
 
 func (r *RSAConfig) InitLoginProxies() error {
@@ -139,11 +140,12 @@ type ProxyAuth struct {
 }
 
 type JWTAuth struct {
-	SigningKey     string
-	AccessExpired  int64
-	RefreshExpired int64
-	RedisKeyPrefix string
-	SingleLogin    bool
+	SigningKey              string
+	UseConfiguredSigningKey bool
+	AccessExpired           int64
+	RefreshExpired          int64
+	RedisKeyPrefix          string
+	SingleLogin             bool
 }
 
 type TokenAuth struct {

@@ -445,6 +445,9 @@ func (u *User) Add(ctx *ctx.Context) error {
 }
 
 func (u *User) Update(ctx *ctx.Context, selectField interface{}, selectFields ...interface{}) error {
+	if u.Id == 0 {
+		return errors.New("user id is required")
+	}
 	if u.IsReportService() && u.Belong != ReportServiceOwner {
 		return errors.New("managed report identity cannot be linked to an external provider")
 	}
@@ -455,7 +458,7 @@ func (u *User) Update(ctx *ctx.Context, selectField interface{}, selectFields ..
 	}
 
 	db := DB(ctx)
-	result := db.Model(u).Where("COALESCE(belong, '') NOT IN (?, ?)", ReportServiceOwner, RetiredReportOwner).
+	result := db.Model(u).Where("id = ?", u.Id).Where("COALESCE(belong, '') NOT IN (?, ?)", ReportServiceOwner, RetiredReportOwner).
 		Where("NOT (COALESCE(create_by, '') = ? AND COALESCE(password, '') = ?)", ReportServiceOwner, "!").
 		Select(selectField, selectFields...).Updates(u)
 	if result.Error != nil || result.RowsAffected > 0 {
@@ -473,6 +476,9 @@ func (u *User) UpdateAllFields(ctx *ctx.Context) error {
 }
 
 func (u *User) UpdateAllFieldsWithPassword(origin *ctx.Context, password string) error {
+	if u.Id == 0 {
+		return errors.New("user id is required")
+	}
 	if u.IsManagedReportIdentity() {
 		return errors.New("managed report identity does not accept password credentials")
 	}
@@ -483,6 +489,9 @@ func (u *User) UpdateAllFieldsWithPassword(origin *ctx.Context, password string)
 }
 
 func (u *User) updateAllFields(ctx *ctx.Context, omit ...string) error {
+	if u.Id == 0 {
+		return errors.New("user id is required")
+	}
 	if err := u.Verify(); err != nil {
 		return err
 	}
@@ -491,16 +500,19 @@ func (u *User) updateAllFields(ctx *ctx.Context, omit ...string) error {
 	// 禁用状态只由 UpdateDisabled 维护：资料表单是先读后写的，读到的是禁用前的快照，
 	// 中间管理员完成禁用的话，这里的整表写回会把 disabled 又刷成 0
 	db := DB(ctx)
-	result := excludeRetiredReportIdentity(db.Model(u)).Select("*").Omit(append(omit, "belong", "create_by")...).Updates(u)
+	result := excludeRetiredReportIdentity(db.Model(u).Where("id = ?", u.Id)).Select("*").Omit(append(omit, "belong", "create_by")...).Updates(u)
 	return checkRetiredReportUpdate(db, u.Id, result)
 }
 
 func (u *User) UpdatePassword(ctx *ctx.Context, password, updateBy string) error {
+	if u.Id == 0 {
+		return errors.New("user id is required")
+	}
 	if u.IsManagedReportIdentity() {
 		return errors.New("managed report identity does not accept password credentials")
 	}
 	db := DB(ctx)
-	result := excludeRetiredReportIdentity(db.Model(u)).Updates(map[string]interface{}{
+	result := excludeRetiredReportIdentity(db.Model(u).Where("id = ?", u.Id)).Updates(map[string]interface{}{
 		"password":  password,
 		"update_at": time.Now().Unix(),
 		"update_by": updateBy,

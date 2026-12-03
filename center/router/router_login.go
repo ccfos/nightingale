@@ -22,6 +22,7 @@ import (
 
 	"github.com/dgrijalva/jwt-go"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pkg/errors"
 	"gorm.io/gorm"
@@ -185,17 +186,22 @@ func (rt *Router) refreshPost(c *gin.Context) {
 			return
 		}
 
-		// 看这个 token 是否还存在 redis 中
-		val, err := rt.fetchAuth(c.Request.Context(), refreshUuid)
-		if err != nil || val == "" {
-			ginx.NewRender(c, http.StatusUnauthorized).Message("refresh token expired")
+		userIdentity, ok := claims["user_identity"].(string)
+		if !ok || userIdentity == "" {
+			ginx.NewRender(c, http.StatusUnauthorized).Message("failed to parse user_identity from jwt")
 			return
 		}
 
-		userIdentity, ok := claims["user_identity"].(string)
-		if !ok {
-			// Theoretically impossible
-			ginx.NewRender(c, http.StatusUnauthorized).Message("failed to parse user_identity from jwt")
+		// Bind the signed identity to this refresh record. Access-token
+		// records use a different key format and cannot be used for refresh.
+		accessUUID, recordedIdentity, refreshKey := strings.Cut(refreshUuid, "++")
+		if _, err := uuid.Parse(accessUUID); err != nil || !refreshKey || recordedIdentity != userIdentity {
+			ginx.NewRender(c, http.StatusUnauthorized).Message("refresh token expired")
+			return
+		}
+		val, err := rt.fetchAuth(c.Request.Context(), refreshUuid)
+		if err != nil || val != userIdentity {
+			ginx.NewRender(c, http.StatusUnauthorized).Message("refresh token expired")
 			return
 		}
 
@@ -222,7 +228,7 @@ func (rt *Router) refreshPost(c *gin.Context) {
 		// 页面就一直白屏转圈，等不到登录页
 		if u.IsDisabled() || u.IsManagedReportIdentity() {
 			rt.deleteAuth(c.Request.Context(), refreshUuid)
-			rt.deleteAuth(c.Request.Context(), strings.Split(refreshUuid, "++")[0])
+			rt.deleteAuth(c.Request.Context(), accessUUID)
 			ginx.NewRender(c, http.StatusUnauthorized).Message(models.ErrUserDisabled)
 			return
 		}
@@ -235,7 +241,7 @@ func (rt *Router) refreshPost(c *gin.Context) {
 		}
 
 		// Delete previous Access Token
-		rt.deleteAuth(c.Request.Context(), strings.Split(refreshUuid, "++")[0])
+		rt.deleteAuth(c.Request.Context(), accessUUID)
 
 		// Create new pairs of refresh and access tokens
 		ts, err := rt.createTokens(rt.HTTP.JWTAuth.SigningKey, userIdentity)
@@ -929,6 +935,11 @@ func (rt *Router) rsaConfigGet(c *gin.Context) {
 	}
 	purpose, subject := c.Query("purpose"), c.Query("subject")
 	if out.OpenRSA && validPasswordChallengeScope(purpose, subject) {
+		if !rt.allowPasswordLoginSource(c, true) {
+			passwordTransportRejected.WithLabelValues("login", "challenge_source_rate").Inc()
+			ginx.NewRender(c).Message(errPasswordTransport)
+			return
+		}
 		pool, err := models.GetPasswordTransport(rt.Ctx.WithContext(c.Request.Context()))
 		ginx.Dangerous(err)
 		usableEnvelope := pool.EnvelopeReady && rt.HTTP.RSA.PasswordEnvelope != nil && rt.Redis != nil
@@ -937,7 +948,7 @@ func (rt *Router) rsaConfigGet(c *gin.Context) {
 			return
 		}
 		if usableEnvelope {
-			challenge, err := rt.signPasswordChallenge(c.Request.Context(), purpose, subject)
+			challenge, err := rt.signPasswordChallenge(c.Request.Context(), purpose, subject, passwordSource(rt.HTTP.RSA.PasswordLoginSource(c.Request)))
 			ginx.Dangerous(err)
 			out.PasswordEnvelopeVersion = secu.PasswordEnvelopeVersion
 			out.PasswordEnvelopePublicKey = rt.HTTP.RSA.PasswordEnvelope.PublicKey()

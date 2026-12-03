@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -74,13 +75,15 @@ func TestChallengeConsumptionOnRedis(t *testing.T) {
 func exerciseChallengeCapacity(t *testing.T, store storage.Redis, advance func()) {
 	t.Helper()
 	key := "test-password-transport:" + uuid.NewString()
-	t.Cleanup(func() { require.NoError(t, store.Del(context.Background(), key).Err()) })
-	now, err := store.Eval(t.Context(), passwordChallengeClock, []string{key}).Int64()
+	t.Cleanup(func() { require.NoError(t, store.Del(context.Background(), key, key+":clock").Err()) })
+	keys := []string{key, key + ":clock"}
+	values, err := store.Eval(t.Context(), passwordChallengeClock, keys, 1, 1).Int64Slice()
 	require.NoError(t, err)
+	now := values[0]
 	consume := func(id string, expires int64) int {
-		n, err := store.Eval(t.Context(), consumePasswordChallenge, []string{key}, id, expires, now, 1, 90).Int()
+		result, err := store.Eval(t.Context(), consumePasswordChallenge, keys, id, expires, now, 1, 1, "consume", 91).Int64Slice()
 		require.NoError(t, err)
-		return n
+		return int(result[0])
 	}
 	require.Equal(t, 1, consume("first", now+2))
 	require.Equal(t, 2, consume("first", now+2))
@@ -123,13 +126,13 @@ func TestLoginReplayAndCryptoBudgetsLeaveRoomForWrites(t *testing.T) {
 	makeEnvelope := testPasswordEnvelope(t, rt)
 	enablePasswordEnvelope(t, rt)
 
-	for i := range passwordReplayShards {
-		id := uuid.UUID{byte(i)}
-		key, _, _ := rt.passwordReplayBucket("login", id)
-		now, err := rt.Redis.Eval(t.Context(), passwordChallengeClock, []string{key}).Int64()
+	login := makeEnvelope("example-test-9", "login", "alice")
+	for shard := range passwordReplayShards {
+		bucket := rt.passwordReplayBucket("login", shard, "")
+		now, err := rt.Redis.Time(t.Context()).Result()
 		require.NoError(t, err)
-		require.EqualValues(t, 1, rt.Redis.Eval(t.Context(), consumePasswordChallenge, []string{key},
-			id.String(), now+90, now, 1, 91).Val())
+		require.NoError(t, rt.Redis.ZAdd(t.Context(), bucket.keys[0],
+			redis.Z{Score: float64(now.Unix() + 90), Member: "active"}).Err())
 	}
 	for range cap(loginPasswordCrypto) {
 		loginPasswordCrypto <- struct{}{}
@@ -142,7 +145,7 @@ func TestLoginReplayAndCryptoBudgetsLeaveRoomForWrites(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest("POST", "/users", nil)
 	c.Request.RemoteAddr = "192.0.2.126:1234"
-	_, err := rt.readPasswordSubmission(c, makeEnvelope("example-test-9", "login", "alice"), "login", "alice")
+	_, err := rt.readPasswordSubmission(c, login, "login", "alice")
 	require.ErrorIs(t, err, errPasswordTransport)
 	password, err := rt.readPasswordSubmission(c, makeEnvelope("example-test-9", "reset", "1"), "reset", "1")
 	require.NoError(t, err)
@@ -161,14 +164,68 @@ func TestPasswordLoginSourceTrustsOnlyConfiguredProxies(t *testing.T) {
 	first := rsa.PasswordLoginSource(req)
 	require.Equal(t, "192.0.2.80", first.String())
 	now := time.Now()
+	table := loginSourceTable{entries: make(map[string]loginSourceBudget)}
 	for range 20 {
-		require.True(t, allowPasswordLoginSource(first, now))
+		require.True(t, table.allow(passwordSource(first), now, 20, false))
 	}
-	require.False(t, allowPasswordLoginSource(first, now))
+	require.False(t, table.allow(passwordSource(first), now, 20, false))
 
 	req.RemoteAddr = "198.51.100.6:443"
 	req.Header.Set("X-Forwarded-For", "192.0.2.99, 192.0.2.81, 198.51.100.3")
 	second := rsa.PasswordLoginSource(req)
 	require.Equal(t, "192.0.2.81", second.String())
-	require.True(t, allowPasswordLoginSource(second, now))
+	require.True(t, table.allow(passwordSource(second), now, 20, false))
+}
+
+func TestPasswordReplayDoesNotReopenAfterClockRollbackAndPruning(t *testing.T) {
+	rt, server := sessionRouter(t)
+	clock := time.Now().Truncate(time.Second)
+	server.SetTime(clock)
+	bucket := rt.passwordReplayBucket("login", 0, "test-source")
+	claims := passwordChallenge{StandardClaims: jwt.StandardClaims{Id: uuid.NewString(), IssuedAt: clock.Unix(), ExpiresAt: clock.Add(time.Second).Unix()}}
+	require.NoError(t, rt.checkPasswordChallenge(t.Context(), bucket, claims, "consume"))
+	server.SetTime(clock.Add(2 * time.Second))
+	_, err := rt.Redis.Eval(t.Context(), passwordChallengeClock, bucket.keys, bucket.capacity, bucket.sourceCap).Int64Slice()
+	require.NoError(t, err)
+	require.Zero(t, rt.Redis.ZCard(t.Context(), bucket.keys[0]).Val())
+	server.SetTime(clock)
+	require.ErrorIs(t, rt.checkPasswordChallenge(t.Context(), bucket, claims, "consume"), errPasswordTransport)
+}
+
+func TestLoginChallengesAvoidFullShardsAndReserveRoomAcrossSources(t *testing.T) {
+	rt, server := sessionRouter(t)
+	_ = testPasswordEnvelope(t, rt)
+	now := time.Now().Truncate(time.Second)
+	server.SetTime(now)
+	rt.HTTP.RSA.LoginReplayEntriesPerShard = 2
+	full := rt.passwordReplayBucket("login", 0, "first")
+	other := rt.passwordReplayBucket("login", 0, "second")
+	claims := passwordChallenge{StandardClaims: jwt.StandardClaims{Id: uuid.NewString(), IssuedAt: now.Unix(), ExpiresAt: now.Add(passwordChallengeTTL).Unix()}}
+	require.NoError(t, rt.checkPasswordChallenge(t.Context(), full, claims, "consume"))
+	claims.Id = uuid.NewString()
+	require.ErrorIs(t, rt.checkPasswordChallenge(t.Context(), full, claims, "consume"), errPasswordTransport)
+	require.NoError(t, rt.checkPasswordChallenge(t.Context(), other, claims, "consume"))
+
+	for range 30 {
+		raw, err := rt.signPasswordChallenge(t.Context(), "login", "operator", "third")
+		require.NoError(t, err)
+		var ticket passwordChallenge
+		_, _, err = new(jwt.Parser).ParseUnverified(raw, &ticket)
+		require.NoError(t, err)
+		require.NotZero(t, rt.passwordReplayShard(uuid.MustParse(ticket.Id)))
+	}
+}
+
+func TestLoginSourceLimitsTrackFullKeysAndSeparateIssueFromConsume(t *testing.T) {
+	now := time.Now()
+	table := loginSourceTable{entries: make(map[string]loginSourceBudget)}
+	for i := range maxPasswordSources {
+		source := strconv.Itoa(i)
+		require.True(t, table.allow(source, now, 1, true))
+		require.False(t, table.allow(source, now, 1, true))
+		require.True(t, table.allow(source, now, 1, false))
+	}
+	require.False(t, table.allow("new", now, 1, false))
+	require.True(t, table.allow("new", now.Add(time.Second), 1, true))
+	require.Len(t, table.entries, 1)
 }

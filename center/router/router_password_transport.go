@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -31,69 +31,147 @@ const (
 var errPasswordTransport = errors.New("Invalid or expired password submission. Try again.")
 var errNoPasswordTransport = errors.New("No password transport is available for this operation. Contact the site administrator.")
 
+const maxPasswordSources = 8192
+
 var (
-	loginPasswordCrypto  = make(chan struct{}, 16)
-	writePasswordCrypto  = make(chan struct{}, 8)
-	passwordLoginSources [4096]struct {
-		sync.Mutex
-		until time.Time
-		count int
-	}
+	loginPasswordCrypto    = make(chan struct{}, 16)
+	writePasswordCrypto    = make(chan struct{}, 8)
+	passwordLoginSources   = loginSourceTable{entries: make(map[string]loginSourceBudget)}
 	passwordReplayCapacity = promauto.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "n9e_password_challenge_replay_capacity",
-		Help: "Configured replay entries across all Redis shards in each password challenge pool.",
-	}, []string{"pool"})
+		Help: "Configured replay entries in each password challenge pool and Redis shard.",
+	}, []string{"pool", "shard"})
+	passwordReplayEntries = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "n9e_password_challenge_replay_entries",
+		Help: "Last observed replay entries in each password challenge pool and Redis shard.",
+	}, []string{"pool", "shard"})
 	passwordTransportRejected = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "n9e_password_transport_rejections_total",
 		Help: "Password submissions rejected by rate, concurrency, and replay protection.",
 	}, []string{"pool", "reason"})
+	passwordShardRejected = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "n9e_password_challenge_shard_rejections_total",
+		Help: "Password challenges rejected by a specific Redis shard.",
+	}, []string{"pool", "shard", "reason"})
 )
 
-func allowPasswordLoginSource(ip netip.Addr, now time.Time) bool {
-	peer := "unknown"
-	if ip.IsValid() {
-		peer = ip.String()
-		if ip.Is6() {
-			peer = netip.PrefixFrom(ip, 64).Masked().String()
+type loginSourceBudget struct {
+	until     time.Time
+	issued    int
+	submitted int
+}
+
+type loginSourceTable struct {
+	sync.Mutex
+	entries    map[string]loginSourceBudget
+	sweepAfter time.Time
+}
+
+func passwordSource(ip netip.Addr) string {
+	if !ip.IsValid() {
+		return "unknown"
+	}
+	if ip.Is6() {
+		return netip.PrefixFrom(ip, 64).Masked().String()
+	}
+	return ip.String()
+}
+
+func (t *loginSourceTable) allow(source string, now time.Time, limit int, issue bool) bool {
+	t.Lock()
+	defer t.Unlock()
+	budget, exists := t.entries[source]
+	if !exists && len(t.entries) >= maxPasswordSources {
+		if !now.Before(t.sweepAfter) {
+			for key, entry := range t.entries {
+				if !now.Before(entry.until) {
+					delete(t.entries, key)
+				}
+			}
+			t.sweepAfter = now.Add(time.Second)
+		}
+		if len(t.entries) >= maxPasswordSources {
+			return false
 		}
 	}
-	digest := sha256.Sum256([]byte(peer))
-	bucket := &passwordLoginSources[int(binary.BigEndian.Uint16(digest[:2]))%len(passwordLoginSources)]
-	bucket.Lock()
-	defer bucket.Unlock()
-	if !now.Before(bucket.until) {
-		bucket.until = now.Add(time.Second)
-		bucket.count = 0
+	if !now.Before(budget.until) {
+		budget = loginSourceBudget{until: now.Add(time.Second)}
 	}
-	if bucket.count >= 20 {
-		return false
+	if issue {
+		if budget.issued >= limit {
+			return false
+		}
+		budget.issued++
+	} else {
+		if budget.submitted >= limit {
+			return false
+		}
+		budget.submitted++
 	}
-	bucket.count++
+	t.entries[source] = budget
 	return true
 }
 
-const passwordChallengeClock = `return tonumber(redis.call("TIME")[1])`
+func (rt *Router) allowPasswordLoginSource(c *gin.Context, issue bool) bool {
+	limit := rt.HTTP.RSA.LoginRequestsPerSourcePerSecond
+	if limit <= 0 {
+		limit = 20
+	}
+	return passwordLoginSources.allow(passwordSource(rt.HTTP.RSA.PasswordLoginSource(c.Request)), time.Now(), limit, issue)
+}
 
-const consumePasswordChallenge = `
+// Keep the high watermark in the same Redis Cluster slot as the replay set.
+// Reject during a rollback and never expire the replay set by wall clock.
+const passwordReplayTime = `
 redis.replicate_commands()
 local now = tonumber(redis.call("TIME")[1])
+local latest = tonumber(redis.call("GET", KEYS[2]) or "0")
+if now < latest then
+	return {0, -1}
+end
+if now > latest then
+	redis.call("SET", KEYS[2], now)
+end
+`
+
+const passwordChallengeClock = passwordReplayTime + `
+redis.call("ZREMRANGEBYSCORE", KEYS[1], "-inf", now)
+local total = redis.call("ZCARD", KEYS[1])
+if total >= tonumber(ARGV[1]) then
+	return {0, total}
+end
+if KEYS[3] and redis.call("ZCOUNT", KEYS[3], "(" .. now, "+inf") >= tonumber(ARGV[2]) then
+	return {0, total}
+end
+return {now, total}
+`
+
+const consumePasswordChallenge = passwordReplayTime + `
 local expires = tonumber(ARGV[2])
 if expires <= now or tonumber(ARGV[3]) > now then
-	return 0
-end
-if redis.call("ZSCORE", KEYS[1], ARGV[1]) then
-	return 2
-end
-if ARGV[6] == "check" then
-	return 1
+	return {0, -1}
 end
 redis.call("ZREMRANGEBYSCORE", KEYS[1], "-inf", now)
-if redis.call("ZCARD", KEYS[1]) >= tonumber(ARGV[4]) then
-	return 3
+local total = redis.call("ZCARD", KEYS[1])
+if redis.call("ZSCORE", KEYS[1], ARGV[1]) then
+	return {2, total}
+end
+if total >= tonumber(ARGV[4]) then
+	return {3, total}
+end
+if KEYS[3] and redis.call("ZCOUNT", KEYS[3], "(" .. now, "+inf") >= tonumber(ARGV[5]) then
+	return {4, total}
+end
+if ARGV[6] == "check" then
+	return {1, total}
 end
 redis.call("ZADD", KEYS[1], expires, ARGV[1])
-redis.call("EXPIRE", KEYS[1], ARGV[5])
-return 1
+if KEYS[3] then
+	redis.call("ZREMRANGEBYSCORE", KEYS[3], "-inf", now)
+	redis.call("ZADD", KEYS[3], expires, ARGV[1])
+	redis.call("EXPIRE", KEYS[3], tonumber(ARGV[7]))
+end
+return {1, total + 1}
 `
 
 type passwordChallenge struct {
@@ -113,8 +191,16 @@ func validPasswordChallengeScope(purpose, subject string) bool {
 	return false
 }
 
-func (rt *Router) passwordReplayBucket(purpose string, id uuid.UUID) (key, pool string, capacity int) {
-	pool, capacity = "write", rt.HTTP.RSA.WriteReplayEntriesPerShard
+type passwordReplayBucket struct {
+	keys      []string
+	pool      string
+	shard     string
+	capacity  int
+	sourceCap int
+}
+
+func (rt *Router) passwordReplayBucket(purpose string, shard int, source string) passwordReplayBucket {
+	pool, capacity := "write", rt.HTTP.RSA.WriteReplayEntriesPerShard
 	if purpose == "login" {
 		pool, capacity = "login", rt.HTTP.RSA.LoginReplayEntriesPerShard
 		if capacity <= 0 {
@@ -123,31 +209,70 @@ func (rt *Router) passwordReplayBucket(purpose string, id uuid.UUID) (key, pool 
 	} else if capacity <= 0 {
 		capacity = defaultWriteReplayEntries
 	}
-	// The signed ID chooses a stable shard across nodes and source addresses.
-	shard := int(id[0]) % passwordReplayShards
-	return rt.wrapJwtKey(fmt.Sprintf("password-challenges:redis-clock:%s:%02d", pool, shard)), pool, capacity
+	namespace := rt.wrapJwtKey(fmt.Sprintf("password-challenges:{%s:%s:%02d}", rt.HTTP.JWTAuth.RedisKeyPrefix, pool, shard))
+	bucket := passwordReplayBucket{
+		keys: []string{namespace + ":used", namespace + ":clock"},
+		pool: pool, shard: fmt.Sprintf("%02d", shard), capacity: capacity, sourceCap: max(1, capacity/8),
+	}
+	if purpose == "login" {
+		digest := sha256.Sum256([]byte(source))
+		bucket.keys = append(bucket.keys, namespace+":source:"+hex.EncodeToString(digest[:]))
+	}
+	return bucket
 }
 
-func (rt *Router) signPasswordChallenge(ctx context.Context, purpose, subject string) (string, error) {
-	id := uuid.New()
-	key, _, _ := rt.passwordReplayBucket(purpose, id)
-	// Route TIME through the same Redis cluster slot as the eventual consume.
-	now, err := rt.Redis.Eval(ctx, passwordChallengeClock, []string{key}).Int64()
-	if err != nil {
-		return "", err
+func (rt *Router) passwordReplayShard(id uuid.UUID) int {
+	mac := hmac.New(sha256.New, rt.HTTP.RSA.PasswordEnvelope.ChallengeKey())
+	mac.Write([]byte("replay-shard"))
+	mac.Write(id[:])
+	return int(mac.Sum(nil)[0]) % passwordReplayShards
+}
+
+func (bucket passwordReplayBucket) observe(entries int64) {
+	passwordReplayCapacity.WithLabelValues(bucket.pool, bucket.shard).Set(float64(bucket.capacity))
+	if entries >= 0 {
+		passwordReplayEntries.WithLabelValues(bucket.pool, bucket.shard).Set(float64(entries))
 	}
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, passwordChallenge{
-		Purpose: purpose, Subject: subject,
-		StandardClaims: jwt.StandardClaims{
-			Id: id.String(), IssuedAt: now, ExpiresAt: now + int64(passwordChallengeTTL.Seconds()),
-		},
-	}).SignedString(rt.passwordChallengeSigningKey())
+}
+
+func (rt *Router) signPasswordChallenge(ctx context.Context, purpose, subject, source string) (string, error) {
+	var seen [passwordReplayShards]bool
+	remaining := passwordReplayShards
+	// Assign a shard with room for this source. Clients cannot infer the
+	// shard from the published challenge ID.
+	for attempt := 0; attempt < 256 && remaining > 0; attempt++ {
+		id := uuid.New()
+		shard := rt.passwordReplayShard(id)
+		if seen[shard] {
+			continue
+		}
+		seen[shard] = true
+		remaining--
+		bucket := rt.passwordReplayBucket(purpose, shard, source)
+		values, err := rt.Redis.Eval(ctx, passwordChallengeClock, bucket.keys, bucket.capacity, bucket.sourceCap).Int64Slice()
+		if err != nil {
+			return "", err
+		}
+		now, entries := values[0], values[1]
+		bucket.observe(entries)
+		if now == 0 {
+			passwordShardRejected.WithLabelValues(bucket.pool, bucket.shard, "unavailable_at_issue").Inc()
+			continue
+		}
+		return jwt.NewWithClaims(jwt.SigningMethodHS256, passwordChallenge{
+			Purpose: purpose, Subject: subject,
+			StandardClaims: jwt.StandardClaims{
+				Id: id.String(), IssuedAt: now, ExpiresAt: now + int64(passwordChallengeTTL.Seconds()),
+			},
+		}).SignedString(rt.passwordChallengeSigningKey())
+	}
+	return "", errPasswordTransport
 }
 
 func (rt *Router) passwordChallengeSigningKey() []byte {
 	mac := hmac.New(sha256.New, rt.HTTP.RSA.PasswordEnvelope.ChallengeKey())
 	// Old nodes use a different replay store and must not accept these tickets.
-	mac.Write([]byte("redis-clock"))
+	mac.Write([]byte("redis-replay-clock-floor"))
 	mac.Write([]byte(storage.EmbeddedRedisEpoch(rt.Redis)))
 	return mac.Sum(nil)
 }
@@ -180,7 +305,7 @@ func (rt *Router) readPasswordSubmission(c *gin.Context, value, purpose, subject
 		return "", errPasswordTransport
 	}
 
-	if purpose == "login" && !allowPasswordLoginSource(rsa.PasswordLoginSource(c.Request), time.Now()) {
+	if purpose == "login" && !rt.allowPasswordLoginSource(c, false) {
 		passwordTransportRejected.WithLabelValues("login", "source_rate").Inc()
 		return "", errPasswordTransport
 	}
@@ -225,10 +350,8 @@ func (rt *Router) readPasswordSubmission(c *gin.Context, value, purpose, subject
 		return "", errPasswordTransport
 	}
 
-	key, domain, capacity := rt.passwordReplayBucket(purpose, id)
-	passwordReplayCapacity.WithLabelValues(domain).Set(float64(capacity) * passwordReplayShards)
-	inputs := []any{claims.Id, claims.ExpiresAt, claims.IssuedAt, capacity, int(passwordChallengeTTL.Seconds()) + 1}
-	if err := rt.checkPasswordChallenge(request, key, domain, append(inputs, "check")...); err != nil {
+	bucket := rt.passwordReplayBucket(purpose, rt.passwordReplayShard(id), passwordSource(rsa.PasswordLoginSource(c.Request)))
+	if err := rt.checkPasswordChallenge(request, bucket, claims, "check"); err != nil {
 		return "", err
 	}
 
@@ -236,33 +359,41 @@ func (rt *Router) readPasswordSubmission(c *gin.Context, value, purpose, subject
 	if purpose == "login" {
 		sem = loginPasswordCrypto
 	}
-	password, err := withPasswordCrypto(sem, domain, func() (string, error) {
+	password, err := withPasswordCrypto(sem, bucket.pool, func() (string, error) {
 		return secu.DecryptPassword(value, rsa.RSAPrivateKey, rsa.RSAPassWord, rsa.PasswordEnvelope)
 	})
 	if err != nil {
 		return "", errPasswordTransport
 	}
-	if err := rt.checkPasswordChallenge(request, key, domain, inputs...); err != nil {
+	if err := rt.checkPasswordChallenge(request, bucket, claims, "consume"); err != nil {
 		return "", err
 	}
 	return password, nil
 }
 
-func (rt *Router) checkPasswordChallenge(ctx context.Context, key, domain string, inputs ...any) error {
-	ok, err := rt.Redis.Eval(ctx, consumePasswordChallenge, []string{key}, inputs...).Int()
+func (rt *Router) checkPasswordChallenge(ctx context.Context, bucket passwordReplayBucket, claims passwordChallenge, operation string) error {
+	values, err := rt.Redis.Eval(ctx, consumePasswordChallenge, bucket.keys,
+		claims.Id, claims.ExpiresAt, claims.IssuedAt, bucket.capacity, bucket.sourceCap,
+		operation, int(passwordChallengeTTL.Seconds())+1).Int64Slice()
 	if err != nil {
-		passwordTransportRejected.WithLabelValues(domain, "redis_error").Inc()
+		passwordTransportRejected.WithLabelValues(bucket.pool, "redis_error").Inc()
 		return errPasswordTransport
 	}
-	switch ok {
+	bucket.observe(values[1])
+	var reason string
+	switch values[0] {
 	case 1:
 		return nil
 	case 2:
-		passwordTransportRejected.WithLabelValues(domain, "replayed").Inc()
+		reason = "replayed"
 	case 3:
-		passwordTransportRejected.WithLabelValues(domain, "capacity").Inc()
+		reason = "capacity"
+	case 4:
+		reason = "source_capacity"
 	default:
-		passwordTransportRejected.WithLabelValues(domain, "expired_or_future").Inc()
+		reason = "expired_future_or_clock_rollback"
 	}
+	passwordTransportRejected.WithLabelValues(bucket.pool, reason).Inc()
+	passwordShardRejected.WithLabelValues(bucket.pool, bucket.shard, reason).Inc()
 	return errPasswordTransport
 }

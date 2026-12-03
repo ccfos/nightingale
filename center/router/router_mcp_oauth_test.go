@@ -472,3 +472,15 @@ func TestMCPRedirectAllowed(t *testing.T) {
 		t.Fatal("empty redirect_uri accepted")
 	}
 }
+
+func TestCenterSigningKeyRequiresExplicitFileOptIn(t *testing.T) {
+	rt, _ := sessionRouter(t)
+	config := httpx.Config{JWTAuth: httpx.JWTAuth{SigningKey: "old-unused-file-value"}}
+	require.NoError(t, InitCenterAuthSigningKeys(rt.Ctx, &config))
+	require.NotEqual(t, "old-unused-file-value", config.JWTAuth.SigningKey)
+	require.NotEmpty(t, config.JWTAuth.SigningKey)
+
+	explicit := httpx.Config{JWTAuth: httpx.JWTAuth{SigningKey: "opted-in-fixture-key", UseConfiguredSigningKey: true}}
+	require.NoError(t, InitCenterAuthSigningKeys(rt.Ctx, &explicit))
+	require.Equal(t, "opted-in-fixture-key", explicit.JWTAuth.SigningKey)
+}

@@ -58,9 +58,12 @@ PREPARE n9e_ddl FROM @n9e_ddl;
 EXECUTE n9e_ddl;
 DEALLOCATE PREPARE n9e_ddl;
 
-SET @n9e_ddl = IF(EXISTS(SELECT 1 FROM information_schema.columns
-    WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'belong' AND character_maximum_length < 191),
-    'ALTER TABLE users MODIFY COLUMN belong varchar(191) NOT NULL DEFAULT '''' COMMENT ''belong''', 'SELECT 1');
+SELECT COALESCE(MAX(CONCAT('ALTER TABLE users MODIFY COLUMN belong varchar(191)',
+    IF(IS_NULLABLE = 'YES', ' NULL', ' NOT NULL'),
+    ' DEFAULT ', COALESCE(QUOTE(COLUMN_DEFAULT), IF(IS_NULLABLE = 'YES', 'NULL', QUOTE(''))),
+    ' COMMENT ', QUOTE(COLUMN_COMMENT))), 'SELECT 1') INTO @n9e_ddl
+FROM information_schema.columns
+WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'belong' AND character_maximum_length < 191;
 PREPARE n9e_ddl FROM @n9e_ddl;
 EXECUTE n9e_ddl;
 DEALLOCATE PREPARE n9e_ddl;

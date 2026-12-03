@@ -165,3 +165,25 @@ func TestInitRootSkipsPersistedReportIdentityWithChangedPassword(t *testing.T) {
 	require.Equal(t, root.Password, stored.Password)
 	require.True(t, stored.IsManagedReportIdentity())
 }
+
+func TestSingleUserUpdatesRejectZeroID(t *testing.T) {
+	c := pipelineContext(t, &User{}, &Configs{})
+	require.NoError(t, InitLocalAuth(c))
+	for _, username := range []string{"first", "second"} {
+		require.NoError(t, DB(c).Create(&User{Username: username, Nickname: "original", Password: "original-digest"}).Error)
+	}
+	invalid := &User{Username: "zero", Nickname: "replacement"}
+	require.Error(t, invalid.Update(c, "nickname"))
+	require.Error(t, invalid.UpdateAllFields(c))
+	require.Error(t, invalid.UpdateAllFieldsWithPassword(c, "Valid-example-123"))
+	require.Error(t, invalid.UpdatePassword(c, "changed-digest", "operator"))
+	require.Error(t, invalid.UpdateDisabled(c, UserDisabled, "operator"))
+	var rows []User
+	require.NoError(t, DB(c).Order("id").Find(&rows).Error)
+	require.Len(t, rows, 2)
+	for _, user := range rows {
+		require.Equal(t, "original-digest", user.Password)
+		require.Equal(t, "original", user.Nickname)
+		require.False(t, user.IsDisabled())
+	}
+}
