@@ -41,6 +41,10 @@ WriteTimeout = 40
 # http server idle timeout, unit: s
 IdleTimeout = 120
 
+# Optional Basic Auth for GET /metrics. Leave unset to allow anonymous scraping.
+# [HTTP.MetricsBasicAuth]
+# prometheus = "replace-with-a-strong-password"
+
 [HTTP.ShowCaptcha]
 Enable = false
 
