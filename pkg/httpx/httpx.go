@@ -39,6 +39,8 @@ type Config struct {
 	APIForService    BasicAuths
 	RSA              RSAConfig
 	TokenAuth        TokenAuth
+
+	DisableDiagnosticEndpoints bool
 }
 
 type RSAConfig struct {
@@ -100,23 +102,31 @@ func GinEngine(mode string, cfg Config, printBodyPaths func() map[string]struct{
 		pprof.Register(r, "/api/debug/pprof")
 	}
 
-	r.GET("/ping", func(c *gin.Context) {
+	diagnostics := r.Group("/")
+	if cfg.DisableDiagnosticEndpoints {
+		// Return 404 even when the frontend serves a catch-all route.
+		diagnostics.Use(func(c *gin.Context) {
+			c.AbortWithStatus(http.StatusNotFound)
+		})
+	}
+
+	diagnostics.GET("/ping", func(c *gin.Context) {
 		c.String(200, "pong")
 	})
 
-	r.GET("/pid", func(c *gin.Context) {
+	diagnostics.GET("/pid", func(c *gin.Context) {
 		c.String(200, fmt.Sprintf("%d", os.Getpid()))
 	})
 
-	r.GET("/ppid", func(c *gin.Context) {
+	diagnostics.GET("/ppid", func(c *gin.Context) {
 		c.String(200, fmt.Sprintf("%d", os.Getppid()))
 	})
 
-	r.GET("/addr", func(c *gin.Context) {
+	diagnostics.GET("/addr", func(c *gin.Context) {
 		c.String(200, c.Request.RemoteAddr)
 	})
 
-	r.GET("/api/n9e/version", func(c *gin.Context) {
+	diagnostics.GET("/api/n9e/version", func(c *gin.Context) {
 		c.String(200, version.Version)
 	})
 
