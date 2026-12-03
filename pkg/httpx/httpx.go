@@ -26,6 +26,7 @@ type Config struct {
 	PrintAccessLog   bool
 	PrintBody        bool
 	ExposeMetrics    bool
+	MetricsBasicAuth gin.Accounts
 	ShutdownTimeout  int
 	MaxContentLength int64
 	ReadTimeout      int
@@ -120,7 +121,11 @@ func GinEngine(mode string, cfg Config, printBodyPaths func() map[string]struct{
 	})
 
 	if cfg.ExposeMetrics {
-		r.GET("/metrics", gin.WrapH(promhttp.Handler()))
+		metrics := r.Group("/metrics")
+		if len(cfg.MetricsBasicAuth) > 0 {
+			metrics.Use(gin.BasicAuth(cfg.MetricsBasicAuth))
+		}
+		metrics.GET("", gin.WrapH(promhttp.Handler()))
 	}
 
 	return r

@@ -59,6 +59,10 @@ func InitConfig(configDir, cryptoKey string) (*ConfigType, error) {
 		return nil, fmt.Errorf("failed to load configs of directory: %s error: %s", configDir, err)
 	}
 
+	if _, hasEmptyUsername := config.HTTP.MetricsBasicAuth[""]; config.HTTP.ExposeMetrics && hasEmptyUsername {
+		return nil, fmt.Errorf("HTTP.MetricsBasicAuth contains an empty username")
+	}
+
 	config.Pushgw.PreCheck()
 	config.Alert.PreCheck(configDir)
 	config.Center.PreCheck()
