@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/ccfos/nightingale/v6/pkg/tlsx"
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"github.com/toolkits/pkg/logger"
 )
@@ -30,6 +32,70 @@ type RedisConfig struct {
 }
 
 type Redis redis.Cmdable
+
+type embeddedRedis struct {
+	*redis.Client
+	server *miniredis.Miniredis
+	epoch  string
+	stop   chan struct{}
+	done   chan struct{}
+	once   sync.Once
+}
+
+func newEmbeddedRedis() (*embeddedRedis, error) {
+	server, err := miniredis.Run()
+	if err != nil {
+		return nil, err
+	}
+	store := &embeddedRedis{
+		Client: redis.NewClient(&redis.Options{Addr: server.Addr()}), server: server,
+		epoch: uuid.NewString(), stop: make(chan struct{}), done: make(chan struct{}),
+	}
+	go store.advanceClock()
+	return store, nil
+}
+
+func (store *embeddedRedis) advanceClock() {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	defer close(store.done)
+	previous := time.Now()
+	for {
+		select {
+		case <-ticker.C:
+			now := time.Now()
+			store.server.FastForward(now.Sub(previous))
+			previous = now
+		case <-store.stop:
+			return
+		}
+	}
+}
+
+func (store *embeddedRedis) Close() error {
+	store.once.Do(func() {
+		close(store.stop)
+		<-store.done
+		_ = store.Client.Close()
+		store.server.Close()
+	})
+	return nil
+}
+
+// EmbeddedRedisEpoch is fresh for every embedded store, even if its database
+// keys are shared with another instance. External stores return an empty epoch.
+func EmbeddedRedisEpoch(store Redis) string {
+	if embedded, ok := store.(*embeddedRedis); ok {
+		return embedded.epoch
+	}
+	return ""
+}
+
+func CloseEmbeddedRedis(store Redis) {
+	if embedded, ok := store.(*embeddedRedis); ok {
+		_ = embedded.Close()
+	}
+}
 
 func NewRedis(cfg RedisConfig) (Redis, error) {
 	var redisClient Redis
@@ -116,14 +182,11 @@ func NewRedis(cfg RedisConfig) (Redis, error) {
 		redisClient = redis.NewFailoverClient(redisOptions)
 
 	case "miniredis":
-		s, err := miniredis.Run()
+		store, err := newEmbeddedRedis()
 		if err != nil {
-			fmt.Println("failed to init miniredis:", err)
-			os.Exit(1)
+			return nil, fmt.Errorf("failed to init miniredis: %w", err)
 		}
-		redisClient = redis.NewClient(&redis.Options{
-			Addr: s.Addr(),
-		})
+		redisClient = store
 
 	default:
 		fmt.Println("failed to init redis , redis type is illegal:", cfg.RedisType)

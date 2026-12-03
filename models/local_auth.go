@@ -30,12 +30,20 @@ type localAuthState struct {
 	ID          int    `gorm:"primaryKey;autoIncrement:false"`
 	EnvelopePEM string `gorm:"type:text"`
 	PasswordTransport
+	ReportIdentitySettings
 }
+
+func (localAuthState) TableName() string { return "local_auth_states" }
 
 // PasswordTransport is activated by the operator after the entire pool is upgraded.
 type PasswordTransport struct {
-	EnvelopeReady    bool `gorm:"not null;default:false"`
+	EnvelopeReady    bool `gorm:"column:envelope_v3_ready;not null;default:false"`
 	DisableLegacyRSA bool `gorm:"not null;default:false"`
+}
+
+type ReportIdentitySettings struct {
+	ReportStopped  bool   `gorm:"not null;default:false"`
+	ReportUsername string `gorm:"type:varchar(191);not null;default:''"`
 }
 
 type passwordPolicyArchive struct {
@@ -44,6 +52,8 @@ type passwordPolicyArchive struct {
 	Cval       *string `gorm:"type:text"`
 	ArchivedAt int64
 }
+
+func (passwordPolicyArchive) TableName() string { return "password_policy_archives" }
 
 func InitLocalAuth(c *ctx.Context) error {
 	db := DB(c)
@@ -58,7 +68,7 @@ func InitLocalAuth(c *ctx.Context) error {
 			}
 		}
 	}
-	for _, field := range []string{"EnvelopeReady", "DisableLegacyRSA"} {
+	for _, field := range []string{"EnvelopeReady", "DisableLegacyRSA", "ReportStopped", "ReportUsername"} {
 		if !db.Migrator().HasColumn(&localAuthState{}, field) {
 			if err := db.Migrator().AddColumn(&localAuthState{}, field); err != nil && !db.Migrator().HasColumn(&localAuthState{}, field) {
 				return err
@@ -99,8 +109,12 @@ func InitLocalAuth(c *ctx.Context) error {
 				}
 			}
 			// Unslotted data predates protected writes, even if it parses as a policy.
-			if err := db.Exec(`INSERT INTO password_policy_archives (id, ckey, cval, archived_at)
-				SELECT id, ckey, cval, ? FROM configs WHERE id = ?`, time.Now().Unix(), row.Id).Error; err != nil {
+			var original struct{ Cval *string }
+			if err := db.Model(&Configs{}).Select("cval").Where("id = ?", row.Id).Take(&original).Error; err != nil {
+				return err
+			}
+			archive := passwordPolicyArchive{ID: row.Id, Ckey: row.Ckey, Cval: original.Cval, ArchivedAt: time.Now().Unix()}
+			if err := db.Create(&archive).Error; err != nil {
 				return fmt.Errorf("archive password policy config %d: %w", row.Id, err)
 			}
 			if err := db.Delete(&Configs{}, row.Id).Error; err != nil {
@@ -155,9 +169,22 @@ func withLocalAuthTransaction(c *ctx.Context, limit time.Duration, run func(*ctx
 
 func GetPasswordTransport(c *ctx.Context) (PasswordTransport, error) {
 	var state localAuthState
-	err := DB(c).WithContext(c.Ctx).Select("envelope_ready", "disable_legacy_rsa").
+	err := DB(c).WithContext(c.Ctx).Select("envelope_v3_ready", "disable_legacy_rsa").
 		First(&state, localAuthID).Error
 	return state.PasswordTransport, err
+}
+
+func GetReportIdentitySettings(c *ctx.Context) (ReportIdentitySettings, error) {
+	var state localAuthState
+	err := DB(c).WithContext(c.Ctx).Select("report_stopped", "report_username").First(&state, localAuthID).Error
+	if state.ReportUsername == "" {
+		state.ReportUsername = ReportServiceUsername
+	}
+	return state.ReportIdentitySettings, err
+}
+
+func StopReportIdentity(c *ctx.Context) error {
+	return DB(c).Model(&localAuthState{}).Where("id = ?", localAuthID).UpdateColumn("report_stopped", true).Error
 }
 
 func LoadPasswordEnvelopeKey(c *ctx.Context) (*secu.PasswordEnvelopeKey, error) {

@@ -64,8 +64,10 @@ CREATE UNIQUE INDEX uniq_configs_password_policy ON configs (password_policy_slo
 CREATE TABLE IF NOT EXISTS local_auth_states (
     id integer PRIMARY KEY,
     envelope_pem text,
-    envelope_ready integer NOT NULL DEFAULT 0,
-    disable_legacy_rsa integer NOT NULL DEFAULT 0
+    envelope_v3_ready integer NOT NULL DEFAULT 0,
+    disable_legacy_rsa integer NOT NULL DEFAULT 0,
+    report_stopped integer NOT NULL DEFAULT 0,
+    report_username varchar(191) NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS password_policy_archives (

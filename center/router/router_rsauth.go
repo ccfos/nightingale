@@ -221,6 +221,10 @@ func (rt *Router) VerifyAgentOAuthToken(ctx context.Context, rawToken string) (u
 	}
 	if rt.mcpAuthEnabled() {
 		if uid, uname, ok := rt.mcpVerifyAccessToken(rawToken); ok {
+			exists, disabled, managed, err := models.UserSessionStatusByID(rt.Ctx.WithContext(ctx), uid)
+			if err != nil || !exists || disabled || managed {
+				return 0, "", false
+			}
 			return uid, uname, true
 		}
 	}
@@ -272,6 +276,9 @@ func (rt *Router) authByIdPAccessToken(ctx context.Context, rawToken string) (*m
 		return nil, err
 	}
 	if user != nil {
+		if user.IsReportService() {
+			return nil, fmt.Errorf("managed identities cannot use external access tokens")
+		}
 		return user, nil
 	}
 
@@ -281,6 +288,9 @@ func (rt *Router) authByIdPAccessToken(ctx context.Context, rawToken string) (*m
 		// A concurrent request may have just created the same user; fall back to
 		// the existing row instead of failing this call.
 		if existing, getErr := models.UserGetByUsername(rt.Ctx, username); getErr == nil && existing != nil {
+			if existing.IsReportService() {
+				return nil, fmt.Errorf("managed identities cannot use external access tokens")
+			}
 			return existing, nil
 		}
 		return nil, err

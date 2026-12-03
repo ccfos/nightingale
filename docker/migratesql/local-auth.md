@@ -6,11 +6,18 @@ During startup the application moves untrusted historical `password_policy` rows
 
 ## Password transport cutover
 
-1. Keep `local_auth_states.envelope_ready` and `disable_legacy_rsa` false while any older backend can receive traffic. Upgrade the backend pool and serve the application over HTTPS with a trusted certificate. Nodes in a pool must share the same database and Redis namespace. The mixed-version transport uses legacy RSA, including its original byte representation for passwords from legacy clients.
-2. After all password API traffic goes to upgraded nodes, set `envelope_ready` to true on row `id = 1`. This shared switch advertises the challenged OAEP envelope to updated clients. Short and long passwords then use the same envelope. Legacy clients can continue during their migration.
-3. After retiring legacy clients, set `disable_legacy_rsa` to true. This disables bare RSA only on password endpoints, leaving other RSA consumers such as variable settings separate.
-4. Before rolling back any backend, clear both flags and drain in-flight password submissions. Old backend versions can verify legacy credentials that fit legacy RSA. Accounts established with v2 and supplementary Unicode characters may require a compatible password reset before routing them to an older version. Passwords that exceed the old RSA block capacity require a reset before such a rollback.
+1. Leave `local_auth_states.envelope_v3_ready` false until all password traffic goes to upgraded backends. The preview `envelope_ready` flag does not enable v3. Serve the application over HTTPS with a trusted certificate.
+2. For an instance pool, use the same database and durable Redis namespace. Use a Redis configuration that preserves writes across restart and does not evict replay state. Embedded Redis is local to the process, so its challenges require the same instance and are invalid after it restarts.
+3. Once the pool supports v3, set `envelope_v3_ready` to true on row `id = 1`. The updated browser then uses the one-time OAEP envelope for both short and long passwords. On an upgraded server bare RSA is available for login only, so plan a pause in RSA-enabled credential changes until v3 is ready.
+4. After retiring legacy login clients, set `disable_legacy_rsa` to true. This flag remains in force even if v3 is unavailable. Other uses of RSA, such as variable settings, keep their existing protocol.
+5. Plan changes to both flags and drain in-flight submissions before returning traffic to an older version. A controlled legacy-login rollback requires explicitly permitting legacy RSA. Credentials created with v3 may need a compatible reset if they use supplementary Unicode or exceed the old RSA capacity.
+
+If a preview created singular tables, do not copy their transport flags. The plural tables are authoritative and the new v3 flag starts disabled.
 
 ## Commercial reporting
 
-Stop legacy reporting initializers before cutover. Upgraded workers use a separate managed identity and token cache. Startup retires detected legacy reporting credentials by disabling the previous principal and deleting its fixed tokens. Legacy versions that enforce the disabled-user check cannot use the retired principal, even if their worker changes its password. Keep legacy reporting initializers stopped on rollback. Disable the managed renderer account in User Management to stop issuing new report sessions.
+Stop preview and legacy report initializers before enabling the upgraded renderer. It uses a managed identity and a separate cache and can authenticate only to the read-only dashboard, alert and datasource resources used for rendering.
+
+Startup retires detected legacy principals, including disabled ones, and removes their fixed tokens. If retiring a principal would remove the last interactive administrator, establish another such administrator before retrying the upgrade.
+
+If a human account already uses the default renderer name, preserve it and set `local_auth_states.report_username` on row `id = 1` to an unused name before restarting. An existing managed binding keeps its account. A disabled legacy renderer sets `report_stopped` to true. To resume intentionally, clear that flag and enable the managed renderer if one already exists, or restart to provision it.

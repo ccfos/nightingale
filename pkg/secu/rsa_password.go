@@ -14,8 +14,8 @@ import (
 	"unicode/utf8"
 )
 
-const passwordEnvelope = "rsa-oaep-aes-gcm:"
-const PasswordEnvelopeVersion = 2
+const passwordEnvelope = "rsa-oaep-aes-gcm-v3:"
+const PasswordEnvelopeVersion = 3
 
 var errPasswordDecrypt = errors.New("Password decryption error")
 
@@ -61,7 +61,7 @@ func (key *PasswordEnvelopeKey) ChallengeKey() []byte {
 func DecryptPassword(value string, privateKeyPEM []byte, passphrase string, envelopeKey *PasswordEnvelopeKey) (string, error) {
 	envelope, wrapped := strings.CutPrefix(value, passwordEnvelope)
 	if !wrapped {
-		if strings.HasPrefix(value, "rsa-aes-gcm:") {
+		if strings.HasPrefix(value, "rsa-aes-gcm:") || strings.HasPrefix(value, "rsa-oaep-aes-gcm:") {
 			return "", errPasswordDecrypt
 		}
 		return Decrypt(value, privateKeyPEM, passphrase)

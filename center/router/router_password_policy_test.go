@@ -12,9 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/ccfos/nightingale/v6/models"
 	"github.com/ccfos/nightingale/v6/pkg/secu"
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 )
 
@@ -63,9 +65,15 @@ func TestLocalPasswordPolicyAppliesImmediatelyToAllWrites(t *testing.T) {
 	require.Empty(t, identityReply(t, identityRequest(t, rt, rt.loginPost, login, "1", nil), nil))
 }
 
-func TestLocalPasswordPolicyAcceptsFullUnicodePasswordWithRSA(t *testing.T) {
-	rt, _ := sessionRouter(t)
-	identityRSAKeys(t, rt)
+func testPasswordEnvelope(t *testing.T, rt *Router) func(string, string, string) string {
+	t.Helper()
+	if rt.Redis == nil {
+		server := miniredis.RunT(t)
+		client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+		t.Cleanup(func() { require.NoError(t, client.Close()) })
+		rt.Redis = client
+	}
+	rt.HTTP.RSA.OpenRSA = true
 	private, publicPEM, err := secu.GenerateRsaKeyPair("")
 	require.NoError(t, err)
 	rt.HTTP.RSA.PasswordEnvelope, err = secu.ParsePasswordEnvelopeKey(private)
@@ -73,18 +81,19 @@ func TestLocalPasswordPolicyAcceptsFullUnicodePasswordWithRSA(t *testing.T) {
 	public, _ := pem.Decode(publicPEM)
 	key, err := x509.ParsePKIXPublicKey(public.Bytes)
 	require.NoError(t, err)
-	require.NoError(t, models.ConfigsSet(rt.Ctx, models.PasswordPolicyConfigKey, `{"min_length":8,"max_length":64,"min_types":2}`))
-	clear := "T" + strings.Repeat("🦉", 63)
-	require.Greater(t, len(clear), 245)
-	const prefix = "rsa-oaep-aes-gcm:"
-	sessionKey := []byte("qT5fmM8mYg9ZdlHkCRPgDZVH7o5GRb/E")
-	wrappedKey, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, key.(*rsa.PublicKey), sessionKey, nil)
-	require.NoError(t, err)
-	block, err := aes.NewCipher(sessionKey)
-	require.NoError(t, err)
-	gcm, err := cipher.NewGCM(block)
-	require.NoError(t, err)
-	makeEnvelope := func(purpose, subject string) string {
+
+	return func(clear, purpose, subject string) string {
+		t.Helper()
+		const prefix = "rsa-oaep-aes-gcm-v3:"
+		sessionKey := make([]byte, 32)
+		_, err := rand.Read(sessionKey)
+		require.NoError(t, err)
+		wrappedKey, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, key.(*rsa.PublicKey), sessionKey, nil)
+		require.NoError(t, err)
+		block, err := aes.NewCipher(sessionKey)
+		require.NoError(t, err)
+		gcm, err := cipher.NewGCM(block)
+		require.NoError(t, err)
 		challenge, err := rt.signPasswordChallenge(purpose, subject)
 		require.NoError(t, err)
 		nonce := make([]byte, gcm.NonceSize())
@@ -93,17 +102,31 @@ func TestLocalPasswordPolicyAcceptsFullUnicodePasswordWithRSA(t *testing.T) {
 		sealed := gcm.Seal(nonce, nonce, []byte(clear), []byte(prefix+challenge))
 		return prefix + challenge + "~" + base64.StdEncoding.EncodeToString(wrappedKey) + "." + base64.StdEncoding.EncodeToString(sealed)
 	}
+}
+
+func enablePasswordEnvelope(t *testing.T, rt *Router) {
+	t.Helper()
+	require.NoError(t, rt.Ctx.DB.Exec("UPDATE local_auth_states SET envelope_v3_ready = ? WHERE id = 1", true).Error)
+}
+
+func TestLocalPasswordPolicyAcceptsFullUnicodePasswordWithRSA(t *testing.T) {
+	rt, _ := sessionRouter(t)
+	identityRSAKeys(t, rt)
+	makeEnvelope := testPasswordEnvelope(t, rt)
+	require.NoError(t, models.ConfigsSet(rt.Ctx, models.PasswordPolicyConfigKey, `{"min_length":8,"max_length":64,"min_types":2}`))
+	clear := "T" + strings.Repeat("🦉", 63)
+	require.Greater(t, len(clear), 245)
 
 	var rsaConfig RSAConfigOutput
 	require.Empty(t, identityReply(t, identityRequest(t, rt, rt.rsaConfigGet, nil, "0?purpose=login&subject=alice", nil), &rsaConfig))
 	require.Zero(t, rsaConfig.PasswordEnvelopeVersion)
-	require.NoError(t, rt.Ctx.DB.Exec("UPDATE local_auth_states SET envelope_ready = ? WHERE id = 1", true).Error)
+	enablePasswordEnvelope(t, rt)
 	require.Empty(t, identityReply(t, identityRequest(t, rt, rt.rsaConfigGet, nil, "0?purpose=login&subject=alice", nil), &rsaConfig))
 	require.Equal(t, secu.PasswordEnvelopeVersion, rsaConfig.PasswordEnvelopeVersion)
 	require.NotEqual(t, rsaConfig.RSAPublicKey, rsaConfig.PasswordEnvelopePublicKey)
 	require.NotEmpty(t, rsaConfig.PasswordChallenge)
 
-	encrypted := makeEnvelope("create", "alice")
+	encrypted := makeEnvelope(clear, "create", "alice")
 	form := userAddForm{Username: "alice", Password: encrypted, Roles: []string{"Viewer"}}
 	w := identityRequest(t, rt, rt.userAddPost, form, "0", &models.User{Username: "operator"})
 	require.Empty(t, identityReply(t, w, nil))
@@ -115,9 +138,9 @@ func TestLocalPasswordPolicyAcceptsFullUnicodePasswordWithRSA(t *testing.T) {
 
 	login := loginForm{Username: "alice", Password: encrypted}
 	require.Equal(t, "Username or password invalid", identityReply(t, identityRequest(t, rt, rt.loginPost, login, "0", nil), nil))
-	login.Password = makeEnvelope("login", "bob")
+	login.Password = makeEnvelope(clear, "login", "bob")
 	require.Equal(t, "Username or password invalid", identityReply(t, identityRequest(t, rt, rt.loginPost, login, "0", nil), nil))
-	login.Password = makeEnvelope("login", "alice")
+	login.Password = makeEnvelope(clear, "login", "alice")
 	require.Empty(t, identityReply(t, identityRequest(t, rt, rt.loginPost, login, "0", nil), nil))
 	require.Equal(t, "Username or password invalid", identityReply(t, identityRequest(t, rt, rt.loginPost, login, "0", nil), nil))
 

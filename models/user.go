@@ -157,7 +157,9 @@ const (
 )
 
 func (u *User) IsReportService() bool {
-	return u.Username == ReportServiceUsername && u.CreateBy == ReportServiceOwner
+	// Normal users always store a digest. The sentinel and system creator
+	// together distinguish a managed row without depending on its name.
+	return u.CreateBy == ReportServiceOwner && u.Password == "!"
 }
 
 // UpdateDisabled 只更新禁用状态，不碰角色、团队等其他字段，保证禁用可逆且无损。
@@ -241,12 +243,20 @@ func lockAdminUsers(tx *gorm.DB) error {
 // countEnabledAdminsExcept 统计除 excludeId 外还有几个能登录的管理员，
 // 也就是「这次禁用/删除做完之后还剩几个人进得来」
 func countEnabledAdminsExcept(tx *gorm.DB, excludeId int64) (int64, error) {
+	var users []User
+	if err := tx.Model(&User{}).Select("roles", "create_by", "password").
+		Where("roles LIKE ? AND disabled = ? AND id <> ?", "%"+AdminRole+"%", UserEnabled, excludeId).
+		Find(&users).Error; err != nil {
+		return 0, err
+	}
 	var count int64
-	err := tx.Model(&User{}).Where("roles LIKE ?", "%"+AdminRole+"%").
-		Where("disabled = ?", UserEnabled).Where("id <> ?", excludeId).
-		Where("NOT (username = ? AND create_by = ?)", ReportServiceUsername, ReportServiceOwner).
-		Count(&count).Error
-	return count, err
+	for _, user := range users {
+		user.RolesLst = strings.Fields(user.Roles)
+		if user.IsAdmin() && !user.IsReportService() {
+			count++
+		}
+	}
+	return count, nil
 }
 
 // has group permission
@@ -680,6 +690,19 @@ func UserStatusById(ctx *ctx.Context, id int64) (exists bool, disabled bool, err
 	}
 
 	return true, lst[0] == UserDisabled, nil
+}
+
+func UserSessionStatusByID(ctx *ctx.Context, id int64) (exists, disabled, managed bool, err error) {
+	var rows []struct {
+		Disabled int
+		Managed  bool
+	}
+	err = DB(ctx).Model(&User{}).
+		Select("disabled, (create_by = ? AND password = ?) AS managed", ReportServiceOwner, "!").Where("id = ?", id).Find(&rows).Error
+	if err != nil || len(rows) == 0 {
+		return false, false, false, err
+	}
+	return true, rows[0].Disabled == UserDisabled, rows[0].Managed, nil
 }
 
 func UsersGetByGroupIds(ctx *ctx.Context, groupIds []int64) ([]User, error) {

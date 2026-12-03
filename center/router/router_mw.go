@@ -96,14 +96,14 @@ func (rt *Router) agentOAuthScope() gin.HandlerFunc {
 // update_at 只有秒级精度，禁用若与上一次用户变更落在同一秒，两个统计值都不变，
 // 同步会被一直跳过，禁用迟迟不生效。取单列的主键查询，代价与 user() 里那次读库同级。
 func (rt *Router) setAuthUser(c *gin.Context, userid int64, username string) {
-	exists, disabled, err := models.UserStatusById(rt.Ctx, userid)
+	exists, disabled, managed, err := models.UserSessionStatusByID(rt.Ctx, userid)
 	if err != nil {
 		logger.Warningf("failed to check user(id=%d) status: %v", userid, err)
 		ginx.Bomb(http.StatusUnauthorized, "unauthorized")
 	}
 
 	// 账号已删除但 token 还没过期：不能放行，否则重建的同名账号会被旧凭证接管
-	if !exists {
+	if !exists || managed {
 		ginx.Bomb(http.StatusUnauthorized, "unauthorized")
 	}
 
@@ -209,10 +209,16 @@ func (rt *Router) Auth() gin.HandlerFunc {
 }
 
 func (rt *Router) auth() gin.HandlerFunc {
+	auth := rt.tokenAuth()
 	if rt.HTTP.ProxyAuth.Enable {
-		return rt.proxyAuth()
-	} else {
-		return rt.tokenAuth()
+		auth = rt.proxyAuth()
+	}
+	return func(c *gin.Context) {
+		if IsReportRequest(c) {
+			c.Next()
+			return
+		}
+		auth(c)
 	}
 }
 
@@ -636,27 +642,6 @@ func (rt *Router) createTokens(signingKey, userIdentity string) (*TokenDetails, 
 	}
 
 	return td, nil
-}
-
-// IssueManagedAccessToken is for server-owned workers. Only the access token is
-// registered; workers renew it in process without a password or a refresh token.
-func (rt *Router) IssueManagedAccessToken(ctx context.Context, user *models.User) (string, time.Duration, error) {
-	if user == nil || user.IsDisabled() || !user.IsReportService() || user.Id == 0 || rt.HTTP.JWTAuth.SigningKey == "" {
-		return "", 0, fmt.Errorf("managed identity is unavailable")
-	}
-	identity := fmt.Sprintf("%d-%s", user.Id, user.Username)
-	tokens, err := rt.createTokens(rt.HTTP.JWTAuth.SigningKey, identity)
-	if err != nil {
-		return "", 0, err
-	}
-	ttl := time.Until(time.Unix(tokens.AtExpires, 0))
-	if ttl <= 0 || tokens.AccessToken == "" {
-		return "", 0, fmt.Errorf("managed access token is invalid")
-	}
-	if err := rt.Redis.Set(ctx, rt.wrapJwtKey(tokens.AccessUuid), identity, ttl).Err(); err != nil {
-		return "", 0, err
-	}
-	return tokens.AccessToken, ttl, nil
 }
 
 func (rt *Router) verifyToken(signingKey, tokenString string) (*jwt.Token, error) {

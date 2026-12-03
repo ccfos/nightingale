@@ -22,9 +22,9 @@ func identityRSAKeys(t *testing.T, rt *Router) []byte {
 func TestUserAddPost_RSADecryptsPasswordBeforeHashing(t *testing.T) {
 	rt := identityRouter(t, &models.User{}, &models.Configs{})
 	seedIdentitySalt(t, rt)
-	public := identityRSAKeys(t, rt)
-	cipher, err := secu.EncryptValue("zP7mQ4tK", public)
-	require.NoError(t, err)
+	makeEnvelope := testPasswordEnvelope(t, rt)
+	enablePasswordEnvelope(t, rt)
+	cipher := makeEnvelope("zP7mQ4tK", "create", "alice")
 	form := userAddForm{Username: "alice", Password: cipher, Roles: []string{"Viewer"}}
 
 	w := identityRequest(t, rt, rt.userAddPost, form, "0", &models.User{Username: "operator"})
@@ -46,7 +46,7 @@ func TestUserAddPost_RSARejectsInvalidCiphertextWithoutCreatingUser(t *testing.T
 
 	w := identityRequest(t, rt, rt.userAddPost, form, "0", &models.User{Username: "operator"})
 
-	require.Contains(t, identityReply(t, w, nil), "decryption error")
+	require.Equal(t, errPasswordTransport.Error(), identityReply(t, w, nil))
 	var count int64
 	require.NoError(t, rt.Ctx.DB.Model(&models.User{}).Count(&count).Error)
 	require.Zero(t, count)
@@ -55,10 +55,10 @@ func TestUserAddPost_RSARejectsInvalidCiphertextWithoutCreatingUser(t *testing.T
 func TestUserPasswordPut_RSADecryptsSuppliedPassword(t *testing.T) {
 	rt := identityRouter(t, &models.User{}, &models.Configs{})
 	seedIdentitySalt(t, rt)
-	public := identityRSAKeys(t, rt)
+	makeEnvelope := testPasswordEnvelope(t, rt)
+	enablePasswordEnvelope(t, rt)
 	require.NoError(t, rt.Ctx.DB.Create(&models.User{Id: 1, Username: "alice", Password: "old", Roles: "Viewer"}).Error)
-	cipher, err := secu.EncryptValue("N3w-p4ssword", public)
-	require.NoError(t, err)
+	cipher := makeEnvelope("N3w-p4ssword", "reset", "1")
 
 	w := identityRequest(t, rt, rt.userPasswordPut, userPasswordForm{Password: cipher}, "1", nil)
 
@@ -75,10 +75,10 @@ func TestUserPasswordPut_RSADecryptsSuppliedPassword(t *testing.T) {
 func TestUserProfilePutByService_RSADecryptsPasswordAndUpdatesProfile(t *testing.T) {
 	rt := identityRouter(t, &models.User{}, &models.Configs{})
 	seedIdentitySalt(t, rt)
-	public := identityRSAKeys(t, rt)
+	makeEnvelope := testPasswordEnvelope(t, rt)
+	enablePasswordEnvelope(t, rt)
 	require.NoError(t, rt.Ctx.DB.Create(&models.User{Id: 1, Username: "alice", Password: "old"}).Error)
-	cipher, err := secu.EncryptValue("N3w-p4ssword", public)
-	require.NoError(t, err)
+	cipher := makeEnvelope("N3w-p4ssword", "service-update", "1")
 	body := map[string]interface{}{"password": cipher, "roles": []string{"Viewer"}, "nickname": "Alice"}
 
 	w := identityRequest(t, rt, rt.userProfilePutByService, body, "1", &models.User{Username: "operator"})
@@ -115,7 +115,7 @@ func TestUserPasswordWrites_RSARejectsInvalidCiphertextWithoutMutation(t *testin
 
 			w := identityRequest(t, rt, handler, body, "1", nil)
 
-			require.Contains(t, identityReply(t, w, nil), "decryption error")
+			require.Equal(t, errPasswordTransport.Error(), identityReply(t, w, nil))
 			var saved models.User
 			require.NoError(t, rt.Ctx.DB.First(&saved, 1).Error)
 			require.Equal(t, original.Password, saved.Password)
@@ -128,15 +128,14 @@ func TestUserPasswordWrites_RSARejectsInvalidCiphertextWithoutMutation(t *testin
 func TestSelfPasswordPut_RSADecryptsBothPasswords(t *testing.T) {
 	rt := identityRouter(t, &models.User{}, &models.Configs{})
 	seedIdentitySalt(t, rt)
-	public := identityRSAKeys(t, rt)
+	makeEnvelope := testPasswordEnvelope(t, rt)
+	enablePasswordEnvelope(t, rt)
 	hash, err := models.CryptoPass(rt.Ctx, "old-password")
 	require.NoError(t, err)
 	user := models.User{Id: 1, Username: "alice", Password: hash}
 	require.NoError(t, rt.Ctx.DB.Create(&user).Error)
-	oldCipher, err := secu.EncryptValue("old-password", public)
-	require.NoError(t, err)
-	newCipher, err := secu.EncryptValue("N3w-p4ssword", public)
-	require.NoError(t, err)
+	oldCipher := makeEnvelope("old-password", "change-old", "1")
+	newCipher := makeEnvelope("N3w-p4ssword", "change-new", "1")
 
 	w := identityRequest(t, rt, rt.selfPasswordPut, selfPasswordForm{OldPass: oldCipher, NewPass: newCipher}, "1", &user)
 
@@ -169,7 +168,7 @@ func TestSelfPasswordPut_RSARejectsEitherInvalidPasswordWithoutMutation(t *testi
 
 			w := identityRequest(t, rt, rt.selfPasswordPut, form, "1", &user)
 
-			require.Contains(t, identityReply(t, w, nil), "decryption error")
+			require.Equal(t, errPasswordTransport.Error(), identityReply(t, w, nil))
 			var saved models.User
 			require.NoError(t, rt.Ctx.DB.First(&saved, 1).Error)
 			require.Equal(t, "original", saved.Password)

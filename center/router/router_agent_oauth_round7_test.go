@@ -106,6 +106,22 @@ func TestVerifyAgentOAuthToken_InactiveTokenDoesNotProvisionUser(t *testing.T) {
 	require.Zero(t, count)
 }
 
+func TestVerifyAgentOAuthTokenRejectsManagedReportSubject(t *testing.T) {
+	rt := agentOAuthRound7Router(t, true)
+	user := models.User{Id: 7, Username: "alice", Password: "!", CreateBy: models.ReportServiceOwner, Roles: models.AdminRole}
+	require.NoError(t, rt.Ctx.DB.Create(&user).Error)
+	_, _, ok := rt.VerifyAgentOAuthToken(t.Context(), "opaque-token")
+	require.False(t, ok)
+
+	rt.HTTP.MCPAuth = httpx.MCPAuth{
+		Enable: true, SigningKey: "agent-test-key", Issuer: "http://127.0.0.1", Resource: "http://127.0.0.1/mcp",
+	}
+	token, err := rt.mcpSign(jwt.MapClaims{"token_use": mcpUseAccess, "sub": "7", "usr": "alice", "aud": rt.HTTP.MCPAuth.Resource})
+	require.NoError(t, err)
+	_, _, ok = rt.VerifyAgentOAuthToken(t.Context(), token)
+	require.False(t, ok)
+}
+
 func TestVerifyAgentOAuthToken_BuiltinAccessTokenResolvesSignedIdentity(t *testing.T) {
 	rt := identityRouter(t, &models.User{})
 	require.NoError(t, rt.Ctx.DB.Create(&models.User{Id: 7, Username: "alice"}).Error)

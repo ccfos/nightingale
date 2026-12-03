@@ -22,7 +22,6 @@ import (
 
 	"github.com/dgrijalva/jwt-go"
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pkg/errors"
 	"gorm.io/gorm"
@@ -50,8 +49,13 @@ func (rt *Router) loginPost(c *gin.Context) {
 	}
 	authPassWord, transportErr := rt.readPasswordSubmission(c, f.Password, "login", f.Username)
 	if transportErr != nil {
-		// A malformed ciphertext follows the same bad-credential path.
-		authPassWord = uuid.NewString()
+		logx.Debugf(rctx, "rejected password transport from %s", c.ClientIP())
+		if transportErr == errNoPasswordTransport {
+			ginx.NewRender(c).Message(transportErr)
+		} else {
+			ginx.NewRender(c).Message("Username or password invalid")
+		}
+		return
 	}
 
 	reqCtx := rt.Ctx.WithContext(rctx)
@@ -78,10 +82,14 @@ func (rt *Router) loginPost(c *gin.Context) {
 		}
 	} else {
 		user, err = models.PassLogin(reqCtx, rt.Redis, f.Username, authPassWord)
+		if err != nil && rt.HTTP.RSA.OpenRSA {
+			ginx.NewRender(c).Message("Username or password invalid")
+			return
+		}
 		ginx.Dangerous(err)
 	}
 
-	if user == nil || transportErr != nil {
+	if user == nil {
 		ginx.NewRender(c).Message("Username or password invalid")
 		return
 	}
@@ -920,10 +928,15 @@ func (rt *Router) rsaConfigGet(c *gin.Context) {
 		RSAPublicKey: publicKey,
 	}
 	purpose, subject := c.Query("purpose"), c.Query("subject")
-	if out.OpenRSA && rt.HTTP.RSA.PasswordEnvelope != nil && validPasswordChallengeScope(purpose, subject) {
+	if out.OpenRSA && validPasswordChallengeScope(purpose, subject) {
 		pool, err := models.GetPasswordTransport(rt.Ctx.WithContext(c.Request.Context()))
 		ginx.Dangerous(err)
-		if pool.EnvelopeReady {
+		usableEnvelope := pool.EnvelopeReady && rt.HTTP.RSA.PasswordEnvelope != nil && rt.Redis != nil
+		if !usableEnvelope && (pool.DisableLegacyRSA || purpose != "login") {
+			ginx.NewRender(c).Message(errNoPasswordTransport)
+			return
+		}
+		if usableEnvelope {
 			challenge, err := rt.signPasswordChallenge(purpose, subject)
 			ginx.Dangerous(err)
 			out.PasswordEnvelopeVersion = secu.PasswordEnvelopeVersion

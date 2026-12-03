@@ -206,6 +206,7 @@ func Initialize(configDir string, cryptoKey string) (func(), error) {
 	pushgwRouter := pushgwrt.New(config.HTTP, config.Pushgw, config.Alert, targetCache, busiGroupCache, idents, metas, writers, ctx)
 
 	r := httpx.GinEngine(config.Global.RunMode, config.HTTP, configCvalCache.PrintBodyPaths, configCvalCache.PrintAccessLog)
+	r.Use(centerRouter.ReportAuthMiddleware())
 
 	centerRouter.Config(r)
 	alertrtRouter.Config(r)
@@ -231,6 +232,7 @@ func Initialize(configDir string, cryptoKey string) (func(), error) {
 		// httpClean 优雅关闭：等在途请求处理完才返回，之后不再有 remote write
 		// 请求进到本地 tsdb，Close 不会与写入竞态
 		httpClean()
+		storage.CloseEmbeddedRedis(redis)
 		if tsdbInstance != nil {
 			if err := tsdbInstance.Close(); err != nil {
 				logger.Errorf("failed to close embedded tsdb: %v", err)

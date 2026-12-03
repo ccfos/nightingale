@@ -1,8 +1,10 @@
 CREATE TABLE IF NOT EXISTS local_auth_states (
     id bigint PRIMARY KEY,
     envelope_pem text,
-    envelope_ready tinyint(1) NOT NULL DEFAULT 0,
-    disable_legacy_rsa tinyint(1) NOT NULL DEFAULT 0
+    envelope_v3_ready tinyint(1) NOT NULL DEFAULT 0,
+    disable_legacy_rsa tinyint(1) NOT NULL DEFAULT 0,
+    report_stopped tinyint(1) NOT NULL DEFAULT 0,
+    report_username varchar(191) NOT NULL DEFAULT ''
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS password_policy_archives (
@@ -20,8 +22,8 @@ EXECUTE n9e_ddl;
 DEALLOCATE PREPARE n9e_ddl;
 
 SET @n9e_ddl = IF(EXISTS(SELECT 1 FROM information_schema.columns
-    WHERE table_schema = DATABASE() AND table_name = 'local_auth_states' AND column_name = 'envelope_ready'),
-    'SELECT 1', 'ALTER TABLE local_auth_states ADD COLUMN envelope_ready tinyint(1) NOT NULL DEFAULT 0');
+    WHERE table_schema = DATABASE() AND table_name = 'local_auth_states' AND column_name = 'envelope_v3_ready'),
+    'SELECT 1', 'ALTER TABLE local_auth_states ADD COLUMN envelope_v3_ready tinyint(1) NOT NULL DEFAULT 0');
 PREPARE n9e_ddl FROM @n9e_ddl;
 EXECUTE n9e_ddl;
 DEALLOCATE PREPARE n9e_ddl;
@@ -29,6 +31,20 @@ DEALLOCATE PREPARE n9e_ddl;
 SET @n9e_ddl = IF(EXISTS(SELECT 1 FROM information_schema.columns
     WHERE table_schema = DATABASE() AND table_name = 'local_auth_states' AND column_name = 'disable_legacy_rsa'),
     'SELECT 1', 'ALTER TABLE local_auth_states ADD COLUMN disable_legacy_rsa tinyint(1) NOT NULL DEFAULT 0');
+PREPARE n9e_ddl FROM @n9e_ddl;
+EXECUTE n9e_ddl;
+DEALLOCATE PREPARE n9e_ddl;
+
+SET @n9e_ddl = IF(EXISTS(SELECT 1 FROM information_schema.columns
+    WHERE table_schema = DATABASE() AND table_name = 'local_auth_states' AND column_name = 'report_stopped'),
+    'SELECT 1', 'ALTER TABLE local_auth_states ADD COLUMN report_stopped tinyint(1) NOT NULL DEFAULT 0');
+PREPARE n9e_ddl FROM @n9e_ddl;
+EXECUTE n9e_ddl;
+DEALLOCATE PREPARE n9e_ddl;
+
+SET @n9e_ddl = IF(EXISTS(SELECT 1 FROM information_schema.columns
+    WHERE table_schema = DATABASE() AND table_name = 'local_auth_states' AND column_name = 'report_username'),
+    'SELECT 1', 'ALTER TABLE local_auth_states ADD COLUMN report_username varchar(191) NOT NULL DEFAULT ''''');
 PREPARE n9e_ddl FROM @n9e_ddl;
 EXECUTE n9e_ddl;
 DEALLOCATE PREPARE n9e_ddl;
