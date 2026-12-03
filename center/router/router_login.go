@@ -13,12 +13,12 @@ import (
 	"github.com/ccfos/nightingale/v6/pkg/cas"
 	"github.com/ccfos/nightingale/v6/pkg/dingtalk"
 	"github.com/ccfos/nightingale/v6/pkg/feishu"
+	"github.com/ccfos/nightingale/v6/pkg/ginx"
 	"github.com/ccfos/nightingale/v6/pkg/ldapx"
 	"github.com/ccfos/nightingale/v6/pkg/logx"
 	"github.com/ccfos/nightingale/v6/pkg/oauth2x"
 	"github.com/ccfos/nightingale/v6/pkg/oidcx"
 	"github.com/ccfos/nightingale/v6/pkg/secu"
-	"github.com/ccfos/nightingale/v6/pkg/ginx"
 
 	"github.com/dgrijalva/jwt-go"
 	"github.com/gin-gonic/gin"
@@ -50,7 +50,7 @@ func (rt *Router) loginPost(c *gin.Context) {
 	authPassWord := f.Password
 	// need decode
 	if rt.HTTP.RSA.OpenRSA {
-		decPassWord, err := secu.Decrypt(f.Password, rt.HTTP.RSA.RSAPrivateKey, rt.HTTP.RSA.RSAPassWord)
+		decPassWord, err := secu.DecryptPassword(f.Password, rt.HTTP.RSA.RSAPrivateKey, rt.HTTP.RSA.RSAPassWord, rt.HTTP.RSA.PasswordEnvelope)
 		if err != nil {
 			logx.Errorf(rctx, "RSA Decrypt failed: %v username: %s", err, f.Username)
 			ginx.NewRender(c).Message(err)
@@ -65,7 +65,11 @@ func (rt *Router) loginPost(c *gin.Context) {
 	var err error
 	lc := rt.Sso.LDAP.Copy()
 	if lc.Enable {
-		user, err = ldapx.LdapLogin(reqCtx, f.Username, authPassWord, lc.DefaultRoles, lc.DefaultTeams, lc)
+		ldapPassword := authPassWord
+		if clear, ok := secu.NormalizeLegacyPassword(authPassWord); ok {
+			ldapPassword = clear
+		}
+		user, err = ldapx.LdapLogin(reqCtx, f.Username, ldapPassword, lc.DefaultRoles, lc.DefaultTeams, lc)
 		if err != nil {
 			logx.Debugf(rctx, "ldap login failed: %v username: %s", err, f.Username)
 			var errLoginInN9e error
@@ -905,8 +909,10 @@ func (rt *Router) ssoConfigUpdate(c *gin.Context) {
 }
 
 type RSAConfigOutput struct {
-	OpenRSA      bool
-	RSAPublicKey string
+	OpenRSA                   bool
+	RSAPublicKey              string
+	PasswordEnvelopeVersion   int    `json:",omitempty"`
+	PasswordEnvelopePublicKey string `json:",omitempty"`
 }
 
 func (rt *Router) rsaConfigGet(c *gin.Context) {
@@ -914,8 +920,14 @@ func (rt *Router) rsaConfigGet(c *gin.Context) {
 	if len(rt.HTTP.RSA.RSAPublicKey) > 0 {
 		publicKey = base64.StdEncoding.EncodeToString(rt.HTTP.RSA.RSAPublicKey)
 	}
-	ginx.NewRender(c).Data(RSAConfigOutput{
+	out := RSAConfigOutput{
 		OpenRSA:      rt.HTTP.RSA.OpenRSA,
 		RSAPublicKey: publicKey,
-	}, nil)
+	}
+	if out.OpenRSA && rt.HTTP.RSA.PasswordEnvelope != nil {
+		out.PasswordEnvelopeVersion = secu.PasswordEnvelopeVersion
+		out.PasswordEnvelopePublicKey = rt.HTTP.RSA.PasswordEnvelope.PublicKey()
+	}
+	c.Header("Cache-Control", "no-store")
+	ginx.NewRender(c).Data(out, nil)
 }

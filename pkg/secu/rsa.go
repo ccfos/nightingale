@@ -18,19 +18,7 @@ func Decrypt(cipherText string, privateKeyByte []byte, password string) (decrypt
 	}
 
 	decodeCipher, _ := base64.StdEncoding.DecodeString(cipherText)
-	//pem解码
-	block, _ := pem.Decode(privateKeyByte)
-	var privateKey *rsa.PrivateKey
-	var decryptedPrivateKeyBytes []byte
-	if block == nil {
-		return "", fmt.Errorf("private key block is nil")
-	}
-	decryptedPrivateKeyBytes, err = x509.DecryptPEMBlock(block, []byte(password))
-	if err == nil {
-		privateKey, err = x509.ParsePKCS1PrivateKey(decryptedPrivateKeyBytes)
-	} else if password == "" { // has error. retry unencrypted
-		privateKey, err = x509.ParsePKCS1PrivateKey(block.Bytes)
-	}
+	privateKey, err := parseRSAPrivateKey(privateKeyByte, password)
 	if err != nil {
 		logger.Error("Failed to parse private key:", err)
 		return "", err
@@ -40,7 +28,22 @@ func Decrypt(cipherText string, privateKeyByte []byte, password string) (decrypt
 		logger.Error("Failed to decrypt data:", err)
 		return "", err
 	}
-	return string(decryptedByte), err
+	return string(decryptedByte), nil
+}
+
+func parseRSAPrivateKey(privateKeyByte []byte, password string) (*rsa.PrivateKey, error) {
+	block, _ := pem.Decode(privateKeyByte)
+	if block == nil {
+		return nil, fmt.Errorf("private key block is nil")
+	}
+	decrypted, err := x509.DecryptPEMBlock(block, []byte(password))
+	if err == nil {
+		return x509.ParsePKCS1PrivateKey(decrypted)
+	}
+	if password == "" {
+		return x509.ParsePKCS1PrivateKey(block.Bytes)
+	}
+	return nil, err
 }
 
 func EncryptValue(value string, publicKeyData []byte) (string, error) {

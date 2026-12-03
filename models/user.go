@@ -406,6 +406,17 @@ func (u *User) Update(ctx *ctx.Context, selectField interface{}, selectFields ..
 }
 
 func (u *User) UpdateAllFields(ctx *ctx.Context) error {
+	return u.updateAllFields(ctx, "disabled", "password")
+}
+
+func (u *User) UpdateAllFieldsWithPassword(origin *ctx.Context, password string) error {
+	return SaveLocalPassword(origin, u.Username, password, func(tx *ctx.Context, digest string) error {
+		u.Password = digest
+		return u.updateAllFields(tx, "disabled")
+	})
+}
+
+func (u *User) updateAllFields(ctx *ctx.Context, omit ...string) error {
 	if err := u.Verify(); err != nil {
 		return err
 	}
@@ -413,7 +424,7 @@ func (u *User) UpdateAllFields(ctx *ctx.Context) error {
 	u.UpdateAt = time.Now().Unix()
 	// 禁用状态只由 UpdateDisabled 维护：资料表单是先读后写的，读到的是禁用前的快照，
 	// 中间管理员完成禁用的话，这里的整表写回会把 disabled 又刷成 0
-	return DB(ctx).Model(u).Select("*").Omit("disabled").Updates(u).Error
+	return DB(ctx).Model(u).Select("*").Omit(omit...).Updates(u).Error
 }
 
 func (u *User) UpdatePassword(ctx *ctx.Context, password, updateBy string) error {
@@ -474,27 +485,31 @@ func (u *User) Del(ctx *ctx.Context) error {
 	})
 }
 
-func (u *User) ChangePassword(ctx *ctx.Context, oldpass, newpass string) error {
+func (u *User) ChangePassword(origin *ctx.Context, oldpass, newpass string) error {
 	// SSO 用户（ldap/oidc/cas/oauth2/dingtalk等）且未设置本地密码，不支持本地修改密码
 	if u.Belong != "" && u.Password == "******" {
 		return fmt.Errorf("SSO user(%s) cannot change password locally, please change password in %s", u.Username, u.Belong)
 	}
 
-	_oldpass, err := CryptoPass(ctx, oldpass)
+	matches, err := passwordMatches(origin, oldpass, u.Password)
 	if err != nil {
 		return err
 	}
 
-	_newpass, err := CryptoPass(ctx, newpass)
-	if err != nil {
-		return err
-	}
-
-	if u.Password != _oldpass {
+	if !matches {
 		return errors.New("Incorrect old password")
 	}
 
-	return u.UpdatePassword(ctx, _newpass, u.Username)
+	return SaveLocalPassword(origin, u.Username, newpass, func(tx *ctx.Context, digest string) error {
+		current, err := UserGet(tx, "id = ?", u.Id)
+		if err != nil {
+			return err
+		}
+		if current == nil || current.Password != u.Password {
+			return errors.New("Incorrect old password")
+		}
+		return u.UpdatePassword(tx, digest, u.Username)
+	})
 }
 
 func UserGet(ctx *ctx.Context, where string, args ...interface{}) (*User, error) {
@@ -806,12 +821,12 @@ func PassLogin(ctx *ctx.Context, redis storage.Redis, username, pass string) (*U
 		return nil, fmt.Errorf("Username or password invalid")
 	}
 
-	loginPass, err := CryptoPass(ctx, pass)
+	matches, err := passwordMatches(ctx, pass, user.Password)
 	if err != nil {
 		return nil, err
 	}
 
-	if loginPass != user.Password {
+	if !matches {
 		if needCheck {
 			incrLoginFailCount(ctx, redis, username, seconds)
 		}

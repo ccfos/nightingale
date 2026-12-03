@@ -14,6 +14,13 @@ import (
 )
 
 func InitRSAConfig(ctx *ctx.Context, rsaConfig *httpx.RSAConfig) error {
+	if rsaConfig.OpenRSA && rsaConfig.PasswordEnvelope == nil {
+		key, err := models.LoadPasswordEnvelopeKey(ctx)
+		if err != nil {
+			return errors.WithMessage(err, "failed to initialize the password envelope key")
+		}
+		rsaConfig.PasswordEnvelope = key
+	}
 
 	// 1.Load RSA keys from Database
 	rsaPassWord, err := models.ConfigsGet(ctx, models.RSA_PASSWORD)

@@ -19,7 +19,11 @@ func pipelineContext(t *testing.T, tables ...interface{}) *ctx.Context {
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
 	require.NoError(t, db.AutoMigrate(tables...))
-	return ctx.NewContext(context.Background(), db, true)
+	c := ctx.NewContext(context.Background(), db, true)
+	if db.Migrator().HasTable(&Configs{}) {
+		require.NoError(t, InitLocalAuth(c))
+	}
+	return c
 }
 
 func TestAlertRuleSync_ExcludesDisabledRulesAndDecodesJSON(t *testing.T) {

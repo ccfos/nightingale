@@ -1,7 +1,12 @@
 package models
 
 import (
+	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
+
 	"github.com/ccfos/nightingale/v6/pkg/ctx"
+	"github.com/ccfos/nightingale/v6/pkg/secu"
 
 	"github.com/toolkits/pkg/str"
 	"gorm.io/gorm"
@@ -38,7 +43,45 @@ func CryptoPass(ctx *ctx.Context, raw string) (string, error) {
 		return "", err
 	}
 
-	return str.MD5(salt + "<-*Uk30^96eY*->" + raw), nil
+	return saltedPasswordDigest(salt, raw), nil
+}
+
+func saltedPasswordDigest(salt, raw string) string {
+	return str.MD5(salt + "<-*Uk30^96eY*->" + raw)
+}
+
+func passwordMatches(ctx *ctx.Context, raw, stored string) (bool, error) {
+	salt, err := ConfigsGet(ctx, SALT)
+	if err != nil {
+		return false, err
+	}
+	if saltedPasswordDigest(salt, raw) == stored {
+		return true, nil
+	}
+	if !utf8.ValidString(raw) {
+		clear, ok := secu.NormalizeLegacyPassword(raw)
+		return ok && saltedPasswordDigest(salt, clear) == stored, nil
+	}
+	if strings.IndexFunc(raw, func(r rune) bool { return r > 0xffff }) == -1 {
+		return false, nil
+	}
+
+	// Older browsers using JSEncrypt encoded each surrogate separately. Keep
+	// the legacy hash verifiable while storing new passwords as regular UTF-8.
+	var legacy strings.Builder
+	for _, r := range raw {
+		if r <= 0xffff {
+			legacy.WriteRune(r)
+			continue
+		}
+		high, low := utf16.EncodeRune(r)
+		for _, unit := range [2]rune{high, low} {
+			legacy.WriteByte(byte(0xe0 | unit>>12))
+			legacy.WriteByte(byte(0x80 | unit>>6&0x3f))
+			legacy.WriteByte(byte(0x80 | unit&0x3f))
+		}
+	}
+	return saltedPasswordDigest(salt, legacy.String()) == stored, nil
 }
 
 type Statistics struct {

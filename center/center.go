@@ -75,6 +75,9 @@ func Initialize(configDir string, cryptoKey string) (func(), error) {
 	}
 	ctx := ctx.NewContext(context.Background(), db, true)
 	migrate.Migrate(db)
+	if err := models.InitLocalAuth(ctx); err != nil {
+		return nil, fmt.Errorf("failed to initialize local authentication: %w", err)
+	}
 	isRootInit := models.InitRoot(ctx)
 	models.InitDefaultAIAgent(ctx)
 

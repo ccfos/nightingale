@@ -11,6 +11,7 @@ import (
 
 	"github.com/ccfos/nightingale/v6/pkg/aop"
 	"github.com/ccfos/nightingale/v6/pkg/logx"
+	"github.com/ccfos/nightingale/v6/pkg/secu"
 	"github.com/ccfos/nightingale/v6/pkg/version"
 
 	"github.com/gin-contrib/pprof"
@@ -74,6 +75,7 @@ type RSAConfig struct {
 	RSAPrivateKey     []byte
 	RSAPrivateKeyPath string
 	RSAPassWord       string
+	PasswordEnvelope  *secu.PasswordEnvelopeKey `toml:"-" json:"-"`
 }
 
 type ShowCaptcha struct {

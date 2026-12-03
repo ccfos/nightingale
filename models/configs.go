@@ -17,21 +17,23 @@ import (
 	"github.com/toolkits/pkg/logger"
 	"github.com/toolkits/pkg/runner"
 	"github.com/toolkits/pkg/str"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 type Configs struct { //ckey+external
-	Id               int64  `json:"id" gorm:"primaryKey"`
-	Ckey             string `json:"ckey"` // Before inserting external configs, check if they are already defined as built-in configs.
-	Cval             string `json:"cval"`
-	Note             string `json:"note"`
-	External         int    `json:"external"`  //Controls frontend list display: 0 hides built-in (default), 1 shows external
-	Encrypted        int    `json:"encrypted"` //Indicates whether the value(cval) is encrypted (1 for ciphertext, 0 for plaintext(default))
-	CreateAt         int64  `json:"create_at"`
-	CreateBy         string `json:"create_by"`
-	UpdateAt         int64  `json:"update_at"`
-	UpdateBy         string `json:"update_by"`
-	UpdateByNickname string `json:"update_by_nickname" gorm:"-"`
+	Id                 int64  `json:"id" gorm:"primaryKey"`
+	Ckey               string `json:"ckey"` // Before inserting external configs, check if they are already defined as built-in configs.
+	Cval               string `json:"cval"`
+	Note               string `json:"note"`
+	External           int    `json:"external"`  //Controls frontend list display: 0 hides built-in (default), 1 shows external
+	Encrypted          int    `json:"encrypted"` //Indicates whether the value(cval) is encrypted (1 for ciphertext, 0 for plaintext(default))
+	CreateAt           int64  `json:"create_at"`
+	CreateBy           string `json:"create_by"`
+	UpdateAt           int64  `json:"update_at"`
+	UpdateBy           string `json:"update_by"`
+	UpdateByNickname   string `json:"update_by_nickname" gorm:"-"`
+	PasswordPolicySlot *int   `json:"-" gorm:"uniqueIndex:uniq_configs_password_policy"`
 }
 
 func (Configs) TableName() string {
@@ -43,6 +45,27 @@ func configExternalEq(value int) clause.Eq {
 		Column: clause.Column{Name: "external"},
 		Value:  value,
 	}
+}
+
+func builtinConfigByKey(db *gorm.DB, key string) *gorm.DB {
+	query := db.Where("ckey = ?", key).Where(configExternalEq(0))
+	var exactKey string
+	switch db.Dialector.Name() {
+	case "mysql":
+		exactKey = "BINARY ckey"
+	case "sqlite":
+		exactKey = "ckey COLLATE BINARY"
+	case "postgres":
+		exactKey = `ckey COLLATE "C"`
+	default:
+		return query
+	}
+	// Some config writers authorize reserved keys in Go. Database collations
+	// must not let another spelling read or update the reserved policy row.
+	if key == PasswordPolicyConfigKey {
+		return query.Where(exactKey+" = ?", PasswordPolicyConfigKey)
+	}
+	return query.Where(exactKey+" <> ?", PasswordPolicyConfigKey)
 }
 
 var (
@@ -191,11 +214,11 @@ func ConfigsGet(ctx *ctx.Context, ckey string) (string, error) { //select built-
 	}
 
 	var lst []string
-	err := DB(ctx).Model(&Configs{}).
-		Where("ckey = ?", ckey).
-		Where(configExternalEq(0)).
-		Order("id").
-		Pluck("cval", &lst).Error
+	query := builtinConfigByKey(DB(ctx).Model(&Configs{}), ckey)
+	if ckey == PasswordPolicyConfigKey {
+		query = query.Where("password_policy_slot = ?", localAuthID)
+	}
+	err := query.Order("id").Pluck("cval", &lst).Error
 	if err != nil {
 		return "", errors.WithMessage(err, "failed to query configs")
 	}
@@ -228,17 +251,31 @@ func ConfigsGetAll(ctx *ctx.Context) ([]*Configs, error) { // select built-in ty
 func ConfigsSet(ctx *ctx.Context, ckey, cval string) error {
 	return ConfigsSetWithUname(ctx, ckey, cval, "default")
 }
-func ConfigsSetWithUname(ctx *ctx.Context, ckey, cval, uName string) error { //built-in
-	num, err := Count(DB(ctx).Model(&Configs{}).
-		Where("ckey = ?", ckey).
-		Where(configExternalEq(0))) //built-in type
+func ConfigsSetWithUname(origin *ctx.Context, ckey, cval, uName string) error { //built-in
+	if ckey == PasswordPolicyConfigKey {
+		if _, err := parsePasswordPolicy(cval); err != nil {
+			return err
+		}
+		return localAuthTransaction(origin, func(tx *ctx.Context) error {
+			now := time.Now().Unix()
+			slot := localAuthID
+			return DB(tx).Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "password_policy_slot"}},
+				DoUpdates: clause.AssignmentColumns([]string{"cval", "update_by", "update_at"}),
+			}).Create(&Configs{
+				Ckey: ckey, Cval: cval, PasswordPolicySlot: &slot,
+				CreateBy: uName, UpdateBy: uName, CreateAt: now, UpdateAt: now,
+			}).Error
+		})
+	}
+	num, err := Count(builtinConfigByKey(DB(origin).Model(&Configs{}), ckey))
 	if err != nil {
 		return errors.WithMessage(err, "failed to count configs")
 	}
 	now := time.Now().Unix()
 	if num == 0 {
 		// insert
-		err = DB(ctx).Create(&Configs{
+		err = DB(origin).Create(&Configs{
 			Ckey:     ckey,
 			Cval:     cval,
 			CreateBy: uName,
@@ -248,7 +285,7 @@ func ConfigsSetWithUname(ctx *ctx.Context, ckey, cval, uName string) error { //b
 		}).Error
 	} else {
 		// update
-		err = DB(ctx).Model(&Configs{}).Where("ckey=?", ckey).Updates(map[string]interface{}{
+		err = builtinConfigByKey(DB(origin).Model(&Configs{}), ckey).Updates(map[string]interface{}{
 			"cval":      cval,
 			"update_by": uName,
 			"update_at": now,
@@ -386,10 +423,26 @@ func ConfigsGets(ctx *ctx.Context, prefix string, limit, offset int) ([]*Configs
 	return objs, err
 }
 
-func (c *Configs) Add(ctx *ctx.Context) error {
-	num, err := Count(DB(ctx).Model(&Configs{}).
-		Where("ckey = ?", c.Ckey).
-		Where(configExternalEq(c.External)))
+func (c *Configs) Add(origin *ctx.Context) error {
+	if c.External == 0 && c.Ckey == PasswordPolicyConfigKey {
+		return localAuthTransaction(origin, func(tx *ctx.Context) error { return c.add(tx) })
+	}
+	return c.add(origin)
+}
+
+func configByKey(db *gorm.DB, key string, external int) *gorm.DB {
+	if external == 0 {
+		return builtinConfigByKey(db, key)
+	}
+	return db.Where("ckey = ?", key).Where(configExternalEq(external))
+}
+
+func (c *Configs) add(ctx *ctx.Context) error {
+	slot, err := validatedPolicySlot(c.Ckey, c.Cval, c.External)
+	if err != nil {
+		return err
+	}
+	num, err := Count(configByKey(DB(ctx).Model(&Configs{}), c.Ckey, c.External))
 	if err != nil {
 		return errors.WithMessage(err, "failed to count configs")
 	}
@@ -399,33 +452,65 @@ func (c *Configs) Add(ctx *ctx.Context) error {
 
 	// insert
 	err = DB(ctx).Create(&Configs{
-		Ckey:     c.Ckey,
-		Cval:     c.Cval,
-		External: c.External,
-		CreateBy: c.CreateBy,
-		UpdateBy: c.CreateBy,
-		CreateAt: c.CreateAt,
-		UpdateAt: c.CreateAt,
+		Ckey:               c.Ckey,
+		Cval:               c.Cval,
+		External:           c.External,
+		CreateBy:           c.CreateBy,
+		UpdateBy:           c.CreateBy,
+		CreateAt:           c.CreateAt,
+		UpdateAt:           c.CreateAt,
+		PasswordPolicySlot: slot,
 	}).Error
 	return err
 }
 
-func (c *Configs) Update(ctx *ctx.Context) error {
-	num, err := Count(DB(ctx).Model(&Configs{}).
-		Where("id <> ? AND ckey = ?", c.Id, c.Ckey).
-		Where(configExternalEq(c.External)))
+func (c *Configs) Update(origin *ctx.Context) error {
+	return localAuthTransaction(origin, func(tx *ctx.Context) error {
+		return c.update(tx)
+	})
+}
+
+func (c *Configs) update(ctx *ctx.Context) error {
+	current, err := ConfigGet(ctx, c.Id)
+	if err != nil || current == nil {
+		return err
+	}
+	key, value, external := c.Ckey, c.Cval, c.External
+	if key == "" {
+		key = current.Ckey
+	}
+	if value == "" {
+		value = current.Cval
+	}
+	if external == 0 {
+		external = current.External
+	}
+	slot, err := validatedPolicySlot(key, value, external)
+	if err != nil {
+		return err
+	}
+	num, err := Count(configByKey(DB(ctx).Model(&Configs{}), key, external).Where("id <> ?", c.Id))
 	if err != nil {
 		return errors.WithMessage(err, "failed to count configs")
 	}
 	if num > 0 {
 		return errors.New("key is exists")
 	}
-	err = DB(ctx).Model(&Configs{}).Where("id=?", c.Id).Updates(c).Error
-	return err
+	pending := *c
+	pending.PasswordPolicySlot = slot
+	if err := DB(ctx).Model(&Configs{}).Where("id = ?", c.Id).Updates(&pending).Error; err != nil {
+		return err
+	}
+	if slot == nil && current.PasswordPolicySlot != nil {
+		return DB(ctx).Model(&Configs{}).Where("id = ?", c.Id).UpdateColumn("password_policy_slot", nil).Error
+	}
+	return nil
 }
 
-func ConfigsDel(ctx *ctx.Context, ids []int64) error {
-	return DB(ctx).Where("id in ?", ids).Delete(&Configs{}).Error
+func ConfigsDel(origin *ctx.Context, ids []int64) error {
+	return localAuthTransaction(origin, func(tx *ctx.Context) error {
+		return DB(tx).Where("id in ?", ids).Delete(&Configs{}).Error
+	})
 }
 
 func ConfigsGetUserVariable(context *ctx.Context) ([]Configs, error) {

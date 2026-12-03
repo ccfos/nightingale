@@ -28,7 +28,11 @@ func identityRouter(t *testing.T, tables ...interface{}) *Router {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
 
-	return &Router{Ctx: &ctx.Context{DB: db, IsCenter: true}}
+	c := &ctx.Context{DB: db, IsCenter: true}
+	if db.Migrator().HasTable(&models.Configs{}) {
+		require.NoError(t, models.InitLocalAuth(c))
+	}
+	return &Router{Ctx: c}
 }
 
 func seedIdentitySalt(t *testing.T, rt *Router) {
@@ -90,7 +94,7 @@ func TestUserAdd_HashesPasswordAndRecordsOperator(t *testing.T) {
 		&models.Configs{},
 	)
 	seedIdentitySalt(t, rt)
-	form := userAddForm{Username: "alice", Password: "secret", Nickname: "Alice", Roles: []string{"Standard", "Viewer"}}
+	form := userAddForm{Username: "alice", Password: "zP7mQ4tK", Nickname: "Alice", Roles: []string{"Standard", "Viewer"}}
 
 	w := identityRequest(t, rt, rt.userAddPost, form, "0", &models.User{Username: "operator"})
 
@@ -98,7 +102,7 @@ func TestUserAdd_HashesPasswordAndRecordsOperator(t *testing.T) {
 	var saved models.User
 	require.NoError(t, rt.Ctx.DB.First(&saved).Error)
 	require.Equal(t, "alice", saved.Username)
-	require.Equal(t, str.MD5("test-salt<-*Uk30^96eY*->secret"), saved.Password)
+	require.Equal(t, str.MD5("test-salt<-*Uk30^96eY*->zP7mQ4tK"), saved.Password)
 	require.Equal(t, "Standard Viewer", saved.Roles)
 	require.Equal(t, "operator", saved.CreateBy)
 	require.Equal(t, "operator", saved.UpdateBy)
@@ -111,13 +115,13 @@ func TestUserAdd_RejectsInvalidProfileAndDuplicateUsername(t *testing.T) {
 		message string
 	}{
 		{
-			name: "empty roles", form: userAddForm{Username: "alice", Password: "secret", Roles: []string{}},
+			name: "empty roles", form: userAddForm{Username: "alice", Password: "zP7mQ4tK", Roles: []string{}},
 			message: "roles empty",
 		},
 		{
 			name: "bad email", form: userAddForm{
 				Username: "alice",
-				Password: "secret",
+				Password: "zP7mQ4tK",
 				Roles: []string{
 					"Viewer",
 				},
@@ -126,7 +130,7 @@ func TestUserAdd_RejectsInvalidProfileAndDuplicateUsername(t *testing.T) {
 			message: "Email invalid",
 		},
 		{
-			name: "duplicate", form: userAddForm{Username: "existing", Password: "secret", Roles: []string{"Viewer"}},
+			name: "duplicate", form: userAddForm{Username: "existing", Password: "zP7mQ4tK", Roles: []string{"Viewer"}},
 			message: "Username already exists",
 		},
 	}
@@ -177,14 +181,14 @@ func TestUserProfilePutByService_SetsSuppliedPassword(t *testing.T) {
 	)
 	seedIdentitySalt(t, rt)
 	require.NoError(t, rt.Ctx.DB.Create(&models.User{Id: 1, Username: "alice", Password: "old", Roles: "Viewer"}).Error)
-	body := map[string]interface{}{"password": "new-password", "roles": []string{"Viewer"}}
+	body := map[string]interface{}{"password": "N3w-p4ssword", "roles": []string{"Viewer"}}
 
 	w := identityRequest(t, rt, rt.userProfilePutByService, body, "1", &models.User{Username: "operator"})
 
 	require.Empty(t, identityReply(t, w, nil))
 	var saved models.User
 	require.NoError(t, rt.Ctx.DB.First(&saved, 1).Error)
-	require.Equal(t, str.MD5("test-salt<-*Uk30^96eY*->new-password"), saved.Password)
+	require.Equal(t, str.MD5("test-salt<-*Uk30^96eY*->N3w-p4ssword"), saved.Password)
 }
 
 func TestUserProfilePutByService_KeepsPasswordWhenOmitted(t *testing.T) {
@@ -216,12 +220,12 @@ func TestUserPasswordPut_ChangesOnlyPasswordAndAuditFields(t *testing.T) {
 	original := models.User{Id: 1, Username: "alice", Password: "old", Disabled: 1, Roles: "Viewer", Nickname: "Alice"}
 	require.NoError(t, rt.Ctx.DB.Create(&original).Error)
 
-	w := identityRequest(t, rt, rt.userPasswordPut, userPasswordForm{Password: "new-password"}, "1", nil)
+	w := identityRequest(t, rt, rt.userPasswordPut, userPasswordForm{Password: "N3w-p4ssword"}, "1", nil)
 
 	require.Empty(t, identityReply(t, w, nil))
 	var saved models.User
 	require.NoError(t, rt.Ctx.DB.First(&saved, 1).Error)
-	require.Equal(t, str.MD5("test-salt<-*Uk30^96eY*->new-password"), saved.Password)
+	require.Equal(t, str.MD5("test-salt<-*Uk30^96eY*->N3w-p4ssword"), saved.Password)
 	require.Equal(t, original.Roles, saved.Roles)
 	require.Equal(t, original.Disabled, saved.Disabled)
 	require.Equal(t, original.Nickname, saved.Nickname)
@@ -243,13 +247,13 @@ func TestSelfPasswordPut_RequiresCorrectOldPassword(t *testing.T) {
 				oldpass = "wrong"
 			}
 
-			w := identityRequest(t, rt, rt.selfPasswordPut, selfPasswordForm{OldPass: oldpass, NewPass: "new"}, "1", &original)
+			w := identityRequest(t, rt, rt.selfPasswordPut, selfPasswordForm{OldPass: oldpass, NewPass: "zP7mQ4tK"}, "1", &original)
 
 			var saved models.User
 			require.NoError(t, rt.Ctx.DB.First(&saved, 1).Error)
 			if correct {
 				require.Empty(t, identityReply(t, w, nil))
-				require.Equal(t, str.MD5("test-salt<-*Uk30^96eY*->new"), saved.Password)
+				require.Equal(t, str.MD5("test-salt<-*Uk30^96eY*->zP7mQ4tK"), saved.Password)
 				require.Equal(t, "alice", saved.UpdateBy)
 			} else {
 				require.Contains(t, identityReply(t, w, nil), "Incorrect old password")

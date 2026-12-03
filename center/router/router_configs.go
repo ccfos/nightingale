@@ -1,6 +1,7 @@
 package router
 
 import (
+	"errors"
 	"time"
 
 	"github.com/ccfos/nightingale/v6/models"
@@ -42,6 +43,19 @@ func (rt *Router) configPutByKey(c *gin.Context) {
 	ginx.BindJSON(c, &f)
 	username := c.MustGet("username").(string)
 	ginx.NewRender(c).Message(models.ConfigsSetWithUname(rt.Ctx, f.Ckey, f.Cval, username))
+}
+
+func (rt *Router) passwordPolicyGet(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	policy, err := models.GetPasswordPolicy(rt.Ctx)
+	if errors.Is(err, models.ErrStoredPasswordPolicy) {
+		ginx.NewRender(c).Data(struct {
+			models.PasswordPolicy
+			NeedsRepair bool `json:"needs_repair"`
+		}{policy, true}, nil)
+		return
+	}
+	ginx.NewRender(c).Data(policy, err)
 }
 
 func (rt *Router) embeddedDashboardsGet(c *gin.Context) {

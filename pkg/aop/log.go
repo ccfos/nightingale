@@ -57,6 +57,16 @@ func (c *LoggerConfig) ContainsPath(path string) bool {
 	return exist
 }
 
+func passwordRequest(method, path string) bool {
+	switch method {
+	case http.MethodPost:
+		return path == "/api/n9e/auth/login" || path == "/api/n9e/users" || path == "/v1/n9e/users"
+	case http.MethodPut:
+		return path == "/api/n9e/self/password" || path == "/api/n9e/user/:id/password" || path == "/v1/n9e/user/:id"
+	}
+	return false
+}
+
 // LogFormatter gives the signature of the formatter function passed to LoggerWithFormatter
 type LogFormatter func(params LogFormatterParams) string
 
@@ -272,6 +282,8 @@ func LoggerWithConfig(conf LoggerConfig) gin.HandlerFunc {
 		start := time.Now()
 		path := c.Request.URL.Path
 		raw := c.Request.URL.RawQuery
+		sensitive := passwordRequest(c.Request.Method, c.FullPath())
+		printBody := !sensitive && conf.ContainsPath(c.Request.RequestURI)
 
 		var (
 			rdr1 io.ReadCloser
@@ -284,7 +296,7 @@ func LoggerWithConfig(conf LoggerConfig) gin.HandlerFunc {
 		}
 		c.Writer = bodyWriter
 
-		if conf.ContainsPath(c.Request.RequestURI) {
+		if printBody {
 			buf, _ := io.ReadAll(c.Request.Body)
 			rdr1 = io.NopCloser(bytes.NewBuffer(buf))
 			rdr2 = io.NopCloser(bytes.NewBuffer(buf))
@@ -314,7 +326,7 @@ func LoggerWithConfig(conf LoggerConfig) gin.HandlerFunc {
 
 			param.BodySize = c.Writer.Size()
 
-			if raw != "" {
+			if raw != "" && !sensitive {
 				path = path + "?" + raw
 			}
 
@@ -326,7 +338,7 @@ func LoggerWithConfig(conf LoggerConfig) gin.HandlerFunc {
 			} else {
 				logger.Info(formatter(param))
 			}
-			if conf.ContainsPath(c.Request.RequestURI) {
+			if printBody {
 				respBody := readBody(bytes.NewReader(bodyWriter.body.Bytes()), c.Writer.Header().Get("Content-Encoding"))
 				reqBody := readBody(rdr1, c.Request.Header.Get("Content-Encoding"))
 				if traceId != "" {

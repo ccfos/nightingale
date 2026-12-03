@@ -127,6 +127,31 @@ func TestLogger_SkipsConfiguredPathsAndDisabledAccessLogs(t *testing.T) {
 	}
 }
 
+func TestLoggerDoesNotCapturePasswordRequests(t *testing.T) {
+	const route = "/v1/n9e/user/7"
+	request := httptest.NewRequest(http.MethodPut, route+"?password=secret", strings.NewReader(`{"password":"secret"}`))
+	originalBody := request.Body
+	var loggedPath string
+	router := gin.New()
+	router.Use(LoggerWithConfig(LoggerConfig{
+		Output:         io.Discard,
+		PrintAccessLog: func() bool { return true },
+		PrintBodyPaths: func() map[string]struct{} { return map[string]struct{}{route: {}} },
+		Formatter: func(params LogFormatterParams) string {
+			loggedPath = params.Path
+			return "access record"
+		},
+	}))
+	router.PUT("/v1/n9e/user/:id", func(c *gin.Context) {
+		require.True(t, originalBody == c.Request.Body)
+		c.Status(http.StatusNoContent)
+	})
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	require.Equal(t, http.StatusNoContent, recorder.Code)
+	require.Equal(t, route, loggedPath)
+}
+
 func TestReadBody_DecodesGzipPayload(t *testing.T) {
 	var compressed bytes.Buffer
 	writer := gzip.NewWriter(&compressed)

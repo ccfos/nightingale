@@ -1,0 +1,112 @@
+package secu
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"strings"
+	"unicode/utf8"
+)
+
+const passwordEnvelope = "rsa-oaep-aes-gcm:"
+const PasswordEnvelopeVersion = 2
+
+var errPasswordDecrypt = errors.New("Password decryption error")
+
+type PasswordEnvelopeKey struct {
+	privateKey *rsa.PrivateKey
+	publicKey  string
+}
+
+func ParsePasswordEnvelopeKey(privatePEM []byte) (*PasswordEnvelopeKey, error) {
+	key, err := parseRSAPrivateKey(privatePEM, "")
+	if err != nil {
+		return nil, err
+	}
+	public, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		return nil, err
+	}
+	return &PasswordEnvelopeKey{
+		privateKey: key,
+		publicKey:  base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: public})),
+	}, nil
+}
+
+func (key *PasswordEnvelopeKey) PublicKey() string {
+	return key.publicKey
+}
+
+func DecryptPassword(value string, privateKeyPEM []byte, passphrase string, envelopeKey *PasswordEnvelopeKey) (string, error) {
+	envelope, wrapped := strings.CutPrefix(value, passwordEnvelope)
+	if !wrapped {
+		if strings.HasPrefix(value, "rsa-aes-gcm:") {
+			return "", errPasswordDecrypt
+		}
+		return Decrypt(value, privateKeyPEM, passphrase)
+	}
+
+	wrappedKey, encrypted, ok := strings.Cut(envelope, ".")
+	if !ok || len(envelope) > 8192 || envelopeKey == nil {
+		return "", errPasswordDecrypt
+	}
+	key, err := base64.StdEncoding.DecodeString(wrappedKey)
+	if err != nil {
+		return "", errPasswordDecrypt
+	}
+	data, err := base64.StdEncoding.DecodeString(encrypted)
+	if err != nil {
+		return "", errPasswordDecrypt
+	}
+	sessionKey, err := rsa.DecryptOAEP(sha256.New(), rand.Reader, envelopeKey.privateKey, key, nil)
+	if err != nil || len(sessionKey) != 32 {
+		return "", errPasswordDecrypt
+	}
+	block, _ := aes.NewCipher(sessionKey)
+	aead, err := cipher.NewGCM(block)
+	if err != nil || len(data) < aead.NonceSize()+aead.Overhead() {
+		return "", errPasswordDecrypt
+	}
+	nonce, ciphertext := data[:aead.NonceSize()], data[aead.NonceSize():]
+	clear, err := aead.Open(nil, nonce, ciphertext, []byte(passwordEnvelope))
+	if err != nil || !utf8.Valid(clear) {
+		return "", errPasswordDecrypt
+	}
+	return string(clear), nil
+}
+
+// NormalizeLegacyPassword accepts valid UTF-8 or the exact encoding older
+// JSEncrypt produces. Every surrogate must occur in a complete high/low pair.
+func NormalizeLegacyPassword(raw string) (string, bool) {
+	if utf8.ValidString(raw) {
+		return raw, true
+	}
+
+	var clear strings.Builder
+	for len(raw) > 0 {
+		r, size := utf8.DecodeRuneInString(raw)
+		if r != utf8.RuneError || size != 1 {
+			if size == 4 {
+				return "", false // Legacy JSEncrypt uses pairs for all supplementary characters.
+			}
+			clear.WriteString(raw[:size])
+			raw = raw[size:]
+			continue
+		}
+		if len(raw) < 6 || raw[0] != 0xed || raw[1] < 0xa0 || raw[1] > 0xaf || raw[2]&0xc0 != 0x80 ||
+			raw[3] != 0xed || raw[4] < 0xb0 || raw[4] > 0xbf || raw[5]&0xc0 != 0x80 {
+			return "", false
+		}
+		high := rune(raw[1]&0x0f)<<6 | rune(raw[2]&0x3f)
+		low := rune(raw[4]&0x0f)<<6 | rune(raw[5]&0x3f)
+		clear.WriteRune(0x10000 + (high << 10) + low)
+		raw = raw[6:]
+	}
+	return clear.String(), true
+}

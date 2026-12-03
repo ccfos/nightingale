@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ccfos/nightingale/v6/models"
+	"github.com/ccfos/nightingale/v6/pkg/ctx"
 	"github.com/ccfos/nightingale/v6/pkg/flashduty"
 	"github.com/ccfos/nightingale/v6/pkg/ginx"
 	"github.com/ccfos/nightingale/v6/pkg/ormx"
@@ -106,7 +107,7 @@ func (rt *Router) userAddPost(c *gin.Context) {
 
 	authPassWord := f.Password
 	if rt.HTTP.RSA.OpenRSA {
-		decPassWord, err := secu.Decrypt(f.Password, rt.HTTP.RSA.RSAPrivateKey, rt.HTTP.RSA.RSAPassWord)
+		decPassWord, err := secu.DecryptPassword(f.Password, rt.HTTP.RSA.RSAPrivateKey, rt.HTTP.RSA.RSAPassWord, rt.HTTP.RSA.PasswordEnvelope)
 		if err != nil {
 			logger.Errorf("RSA Decrypt failed: %v username: %s", err, f.Username)
 			ginx.NewRender(c).Message(err)
@@ -114,9 +115,6 @@ func (rt *Router) userAddPost(c *gin.Context) {
 		}
 		authPassWord = decPassWord
 	}
-
-	password, err := models.CryptoPass(rt.Ctx, authPassWord)
-	ginx.Dangerous(err)
 
 	if len(f.Roles) == 0 {
 		ginx.Bomb(http.StatusBadRequest, "roles empty")
@@ -126,7 +124,6 @@ func (rt *Router) userAddPost(c *gin.Context) {
 
 	u := models.User{
 		Username: f.Username,
-		Password: password,
 		Nickname: f.Nickname,
 		Phone:    f.Phone,
 		Email:    f.Email,
@@ -138,7 +135,10 @@ func (rt *Router) userAddPost(c *gin.Context) {
 	}
 
 	ginx.Dangerous(u.Verify())
-	ginx.NewRender(c).Message(u.Add(rt.Ctx))
+	ginx.NewRender(c).Message(models.SaveLocalPassword(rt.Ctx, u.Username, authPassWord, func(tx *ctx.Context, digest string) error {
+		u.Password = digest
+		return u.Add(tx)
+	}))
 }
 
 func (rt *Router) userProfileGet(c *gin.Context) {
@@ -170,22 +170,15 @@ func (rt *Router) userProfilePutByService(c *gin.Context) {
 
 	target := User(rt.Ctx, ginx.UrlParamInt64(c, "id"))
 
-	// Keep the current password unless a new one is supplied.
-	if f.Password != "" {
-		authPassWord := f.Password
-		if rt.HTTP.RSA.OpenRSA {
-			decPassWord, err := secu.Decrypt(f.Password, rt.HTTP.RSA.RSAPrivateKey, rt.HTTP.RSA.RSAPassWord)
-			if err != nil {
-				logger.Errorf("RSA Decrypt failed: %v username: %s", err, target.Username)
-				ginx.NewRender(c).Message(err)
-				return
-			}
-			authPassWord = decPassWord
+	clear := f.Password
+	if clear != "" && rt.HTTP.RSA.OpenRSA {
+		var err error
+		clear, err = secu.DecryptPassword(clear, rt.HTTP.RSA.RSAPrivateKey, rt.HTTP.RSA.RSAPassWord, rt.HTTP.RSA.PasswordEnvelope)
+		if err != nil {
+			logger.Errorf("RSA Decrypt failed: %v username: %s", err, target.Username)
+			ginx.NewRender(c).Message(err)
+			return
 		}
-
-		password, err := models.CryptoPass(rt.Ctx, authPassWord)
-		ginx.Dangerous(err)
-		target.Password = password
 	}
 
 	target.Nickname = f.Nickname
@@ -196,6 +189,10 @@ func (rt *Router) userProfilePutByService(c *gin.Context) {
 	target.Contacts = f.Contacts
 	target.UpdateBy = Username(c)
 
+	if f.Password != "" {
+		ginx.NewRender(c).Message(target.UpdateAllFieldsWithPassword(rt.Ctx, clear))
+		return
+	}
 	ginx.NewRender(c).Message(target.UpdateAllFields(rt.Ctx))
 }
 
@@ -239,7 +236,7 @@ func (rt *Router) userPasswordPut(c *gin.Context) {
 
 	authPassWord := f.Password
 	if rt.HTTP.RSA.OpenRSA {
-		decPassWord, err := secu.Decrypt(f.Password, rt.HTTP.RSA.RSAPrivateKey, rt.HTTP.RSA.RSAPassWord)
+		decPassWord, err := secu.DecryptPassword(f.Password, rt.HTTP.RSA.RSAPrivateKey, rt.HTTP.RSA.RSAPassWord, rt.HTTP.RSA.PasswordEnvelope)
 		if err != nil {
 			logger.Errorf("RSA Decrypt failed: %v username: %s", err, target.Username)
 			ginx.NewRender(c).Message(err)
@@ -248,10 +245,10 @@ func (rt *Router) userPasswordPut(c *gin.Context) {
 		authPassWord = decPassWord
 	}
 
-	cryptoPass, err := models.CryptoPass(rt.Ctx, authPassWord)
-	ginx.Dangerous(err)
-
-	ginx.NewRender(c).Message(target.UpdatePassword(rt.Ctx, cryptoPass, c.MustGet("username").(string)))
+	operator := c.MustGet("username").(string)
+	ginx.NewRender(c).Message(models.SaveLocalPassword(rt.Ctx, target.Username, authPassWord, func(tx *ctx.Context, digest string) error {
+		return target.UpdatePassword(tx, digest, operator)
+	}))
 }
 
 type userDisabledForm struct {

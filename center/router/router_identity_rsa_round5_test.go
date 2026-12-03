@@ -23,7 +23,7 @@ func TestUserAddPost_RSADecryptsPasswordBeforeHashing(t *testing.T) {
 	rt := identityRouter(t, &models.User{}, &models.Configs{})
 	seedIdentitySalt(t, rt)
 	public := identityRSAKeys(t, rt)
-	cipher, err := secu.EncryptValue("secret", public)
+	cipher, err := secu.EncryptValue("zP7mQ4tK", public)
 	require.NoError(t, err)
 	form := userAddForm{Username: "alice", Password: cipher, Roles: []string{"Viewer"}}
 
@@ -32,7 +32,7 @@ func TestUserAddPost_RSADecryptsPasswordBeforeHashing(t *testing.T) {
 	require.Empty(t, identityReply(t, w, nil))
 	var saved models.User
 	require.NoError(t, rt.Ctx.DB.First(&saved).Error)
-	want, err := models.CryptoPass(rt.Ctx, "secret")
+	want, err := models.CryptoPass(rt.Ctx, "zP7mQ4tK")
 	require.NoError(t, err)
 	require.Equal(t, want, saved.Password)
 	require.NotEqual(t, cipher, saved.Password)
@@ -57,7 +57,7 @@ func TestUserPasswordPut_RSADecryptsSuppliedPassword(t *testing.T) {
 	seedIdentitySalt(t, rt)
 	public := identityRSAKeys(t, rt)
 	require.NoError(t, rt.Ctx.DB.Create(&models.User{Id: 1, Username: "alice", Password: "old", Roles: "Viewer"}).Error)
-	cipher, err := secu.EncryptValue("new-password", public)
+	cipher, err := secu.EncryptValue("N3w-p4ssword", public)
 	require.NoError(t, err)
 
 	w := identityRequest(t, rt, rt.userPasswordPut, userPasswordForm{Password: cipher}, "1", nil)
@@ -65,7 +65,7 @@ func TestUserPasswordPut_RSADecryptsSuppliedPassword(t *testing.T) {
 	require.Empty(t, identityReply(t, w, nil))
 	var saved models.User
 	require.NoError(t, rt.Ctx.DB.First(&saved, 1).Error)
-	want, err := models.CryptoPass(rt.Ctx, "new-password")
+	want, err := models.CryptoPass(rt.Ctx, "N3w-p4ssword")
 	require.NoError(t, err)
 	require.Equal(t, want, saved.Password)
 	require.Equal(t, "Viewer", saved.Roles)
@@ -77,7 +77,7 @@ func TestUserProfilePutByService_RSADecryptsPasswordAndUpdatesProfile(t *testing
 	seedIdentitySalt(t, rt)
 	public := identityRSAKeys(t, rt)
 	require.NoError(t, rt.Ctx.DB.Create(&models.User{Id: 1, Username: "alice", Password: "old"}).Error)
-	cipher, err := secu.EncryptValue("new-password", public)
+	cipher, err := secu.EncryptValue("N3w-p4ssword", public)
 	require.NoError(t, err)
 	body := map[string]interface{}{"password": cipher, "roles": []string{"Viewer"}, "nickname": "Alice"}
 
@@ -86,7 +86,7 @@ func TestUserProfilePutByService_RSADecryptsPasswordAndUpdatesProfile(t *testing
 	require.Empty(t, identityReply(t, w, nil))
 	var saved models.User
 	require.NoError(t, rt.Ctx.DB.First(&saved, 1).Error)
-	want, err := models.CryptoPass(rt.Ctx, "new-password")
+	want, err := models.CryptoPass(rt.Ctx, "N3w-p4ssword")
 	require.NoError(t, err)
 	require.Equal(t, want, saved.Password)
 	require.Equal(t, "Alice", saved.Nickname)
@@ -135,7 +135,7 @@ func TestSelfPasswordPut_RSADecryptsBothPasswords(t *testing.T) {
 	require.NoError(t, rt.Ctx.DB.Create(&user).Error)
 	oldCipher, err := secu.EncryptValue("old-password", public)
 	require.NoError(t, err)
-	newCipher, err := secu.EncryptValue("new-password", public)
+	newCipher, err := secu.EncryptValue("N3w-p4ssword", public)
 	require.NoError(t, err)
 
 	w := identityRequest(t, rt, rt.selfPasswordPut, selfPasswordForm{OldPass: oldCipher, NewPass: newCipher}, "1", &user)
@@ -143,7 +143,7 @@ func TestSelfPasswordPut_RSADecryptsBothPasswords(t *testing.T) {
 	require.Empty(t, identityReply(t, w, nil))
 	var saved models.User
 	require.NoError(t, rt.Ctx.DB.First(&saved, 1).Error)
-	want, err := models.CryptoPass(rt.Ctx, "new-password")
+	want, err := models.CryptoPass(rt.Ctx, "N3w-p4ssword")
 	require.NoError(t, err)
 	require.Equal(t, want, saved.Password)
 	require.Equal(t, "alice", saved.UpdateBy)

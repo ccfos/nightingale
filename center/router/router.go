@@ -703,6 +703,7 @@ func (rt *Router) Config(r *gin.Engine) {
 		pages.GET("/config", rt.auth(), rt.admin(), rt.configGetByKey)
 		pages.PUT("/config", rt.auth(), rt.admin(), rt.configPutByKey)
 		pages.GET("/site-info", rt.siteInfo)
+		pages.GET("/password-policy", rt.auth(), rt.passwordPolicyGet)
 
 		// AI Config management
 		pages.GET("/ai-agents", rt.auth(), rt.admin(), rt.aiAgentGets)

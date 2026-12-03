@@ -90,15 +90,15 @@ func TestUserChangePassword_RejectsWrongOldPasswordAndPersistsNewHash(t *testing
 	user := User{Username: "alice", Password: hash}
 	require.NoError(t, user.Add(c))
 
-	require.EqualError(t, user.ChangePassword(c, "wrong", "new-password"), "Incorrect old password")
+	require.EqualError(t, user.ChangePassword(c, "wrong", "N3w-p4ssword"), "Incorrect old password")
 	before, err := UserGetById(c, user.Id)
 	require.NoError(t, err)
 	require.Equal(t, hash, before.Password)
-	require.NoError(t, user.ChangePassword(c, "old-password", "new-password"))
+	require.NoError(t, user.ChangePassword(c, "old-password", "N3w-p4ssword"))
 
 	got, err := UserGetById(c, user.Id)
 	require.NoError(t, err)
-	expected, err := CryptoPass(c, "new-password")
+	expected, err := CryptoPass(c, "N3w-p4ssword")
 	require.NoError(t, err)
 	require.Equal(t, expected, got.Password)
 	require.NotEqual(t, hash, got.Password)

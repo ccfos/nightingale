@@ -48,7 +48,7 @@ func TestR8dAdditionalQueryFailures(t *testing.T) {
 		{"business permission", func(c *ctx.Context) error { _, e := (&User{Id: 1}).CanDoBusiGroup(c, &BusiGroup{Id: 1}); return e }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := pipelineContext(t, &User{})
+			c := pipelineContext(t, &User{}, &Configs{})
 			failure := errors.New("r8d query failure")
 			const callback = "r8d:extra_query"
 			require.NoError(t, c.DB.Callback().Query().Before("gorm:query").Register(callback, func(tx *gorm.DB) { tx.AddError(failure) }))
