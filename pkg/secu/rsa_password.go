@@ -58,25 +58,61 @@ func (key *PasswordEnvelopeKey) ChallengeKey() []byte {
 	return key.challengeKey[:]
 }
 
-func DecryptPassword(value string, privateKeyPEM []byte, passphrase string, envelopeKey *PasswordEnvelopeKey) (string, error) {
+func ValidLegacyPasswordSubmission(value string, publicPEM []byte) bool {
+	block, _ := pem.Decode(publicPEM)
+	if block == nil {
+		return false
+	}
+	var parsed any
+	var err error
+	if block.Type == "RSA PUBLIC KEY" {
+		parsed, err = x509.ParsePKCS1PublicKey(block.Bytes)
+	} else {
+		parsed, err = x509.ParsePKIXPublicKey(block.Bytes)
+	}
+	if err != nil {
+		return false
+	}
+	key, ok := parsed.(*rsa.PublicKey)
+	if !ok {
+		return false
+	}
+	data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(value, "enc:"))
+	return err == nil && len(data) == key.Size()
+}
+
+func (key *PasswordEnvelopeKey) ValidSubmission(value string) bool {
+	_, _, _, err := key.parseSubmission(value)
+	return err == nil
+}
+
+func (key *PasswordEnvelopeKey) parseSubmission(value string) (string, []byte, []byte, error) {
 	envelope, wrapped := strings.CutPrefix(value, passwordEnvelope)
-	if !wrapped {
+	challenge, payload, separated := strings.Cut(envelope, "~")
+	wrappedKey, encrypted, ok := strings.Cut(payload, ".")
+	if !wrapped || !separated || challenge == "" || !ok || len(envelope) > 8192 || key == nil {
+		return "", nil, nil, errPasswordDecrypt
+	}
+	rsaCipher, err := base64.StdEncoding.DecodeString(wrappedKey)
+	if err != nil || len(rsaCipher) != key.privateKey.Size() {
+		return "", nil, nil, errPasswordDecrypt
+	}
+	data, err := base64.StdEncoding.DecodeString(encrypted)
+	if err != nil || len(data) < 12+16 { // AES-GCM nonce and authentication tag.
+		return "", nil, nil, errPasswordDecrypt
+	}
+	return challenge, rsaCipher, data, nil
+}
+
+func DecryptPassword(value string, privateKeyPEM []byte, passphrase string, envelopeKey *PasswordEnvelopeKey) (string, error) {
+	if !strings.HasPrefix(value, passwordEnvelope) {
 		if strings.HasPrefix(value, "rsa-aes-gcm:") || strings.HasPrefix(value, "rsa-oaep-aes-gcm:") {
 			return "", errPasswordDecrypt
 		}
 		return Decrypt(value, privateKeyPEM, passphrase)
 	}
 
-	challenge, payload, separated := strings.Cut(envelope, "~")
-	wrappedKey, encrypted, ok := strings.Cut(payload, ".")
-	if !separated || challenge == "" || !ok || len(envelope) > 8192 || envelopeKey == nil {
-		return "", errPasswordDecrypt
-	}
-	key, err := base64.StdEncoding.DecodeString(wrappedKey)
-	if err != nil {
-		return "", errPasswordDecrypt
-	}
-	data, err := base64.StdEncoding.DecodeString(encrypted)
+	challenge, key, data, err := envelopeKey.parseSubmission(value)
 	if err != nil {
 		return "", errPasswordDecrypt
 	}

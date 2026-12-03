@@ -12,7 +12,7 @@ package router
 // Design — stateless-first (see doc/api/mcp-oauth-as.md):
 //   - client_id, authorization-request ticket, authorization code, access and
 //     refresh tokens are ALL HS256 JWTs distinguished by a `token_use` claim and
-//     signed with a key derived from JWTAuth.SigningKey (HKDF), cryptographically
+//     signed with an independent key, cryptographically
 //     separate from the session-JWT key — so an MCP token can never be replayed
 //     as a session token and vice-versa.
 //   - The ONLY shared state is a one-time-use guard for authorization codes in
@@ -29,12 +29,10 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ccfos/nightingale/v6/models"
@@ -43,7 +41,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt"
 	"github.com/google/uuid"
-	"golang.org/x/crypto/hkdf"
 )
 
 const (
@@ -72,7 +69,6 @@ const (
 	mcpAuthzReqTTL      = 5 * time.Minute
 
 	mcpCodeRedisPrefix = "/mcp-oauth/code/"
-	mcpKeyDeriveInfo   = "n9e-mcp-oauth"
 
 	// mcpMountKey is the gin-context key holding the API mount prefix the request
 	// arrived on ("" for the root mount, or a2aMountPrefix for the /api/n9e copy).
@@ -81,52 +77,32 @@ const (
 	mcpMountKey = "a2a_mount"
 )
 
-// mcpKeyCache memoizes the HKDF-derived signing key per source key so the hot
-// path (access-token verification on every /mcp call) avoids re-deriving.
-var mcpKeyCache sync.Map // map[string][]byte
-
-// mcpAuthEnabled reports whether the built-in Authorization Server is usable:
-// the switch is on and an effective signing key exists (explicit or derivable
-// from the session signing key).
 func (rt *Router) mcpAuthEnabled() bool {
-	if !rt.HTTP.MCPAuth.Enable {
-		return false
-	}
-	return rt.HTTP.MCPAuth.SigningKey != "" || rt.HTTP.JWTAuth.SigningKey != ""
-}
-
-// mcpSigningKey returns the HS256 key for all MCP OAuth JWTs. An explicit
-// MCPAuth.SigningKey is used verbatim; otherwise a 32-byte key is derived from
-// JWTAuth.SigningKey via HKDF-SHA256 — deterministic across instances and
-// cryptographically independent from the session key.
-func (rt *Router) mcpSigningKey() []byte {
-	if k := strings.TrimSpace(rt.HTTP.MCPAuth.SigningKey); k != "" {
-		return []byte(k)
-	}
-	src := rt.HTTP.JWTAuth.SigningKey
-	if v, ok := mcpKeyCache.Load(src); ok {
-		return v.([]byte)
-	}
-	out := make([]byte, 32)
-	_, _ = io.ReadFull(hkdf.New(sha256.New, []byte(src), nil, []byte(mcpKeyDeriveInfo)), out)
-	mcpKeyCache.Store(src, out)
-	return out
+	return rt.HTTP.MCPAuth.Enable && rt.HTTP.MCPAuth.OAuthSigningKey() != ""
 }
 
 func (rt *Router) mcpSign(claims jwt.MapClaims) (string, error) {
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(rt.mcpSigningKey())
+	key := rt.HTTP.MCPAuth.OAuthSigningKey()
+	if key == "" {
+		return "", fmt.Errorf("MCP signing key is unavailable")
+	}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(key))
 }
 
 // mcpParse verifies a token's signature (with the MCP key, rejecting anything
 // not minted by us — incl. the session JWT and external-IdP tokens), validates
 // exp via the JWT library, and asserts the token_use claim.
 func (rt *Router) mcpParse(raw, wantUse string) (jwt.MapClaims, error) {
+	key := rt.HTTP.MCPAuth.OAuthSigningKey()
+	if key == "" {
+		return nil, fmt.Errorf("MCP signing key is unavailable")
+	}
 	claims := jwt.MapClaims{}
 	tok, err := jwt.ParseWithClaims(raw, claims, func(t *jwt.Token) (interface{}, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
 		}
-		return rt.mcpSigningKey(), nil
+		return []byte(key), nil
 	})
 	if err != nil {
 		return nil, err

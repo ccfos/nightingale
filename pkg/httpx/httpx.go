@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -69,13 +70,57 @@ type A2AConfig struct {
 }
 
 type RSAConfig struct {
-	OpenRSA           bool
-	RSAPublicKey      []byte
-	RSAPublicKeyPath  string
-	RSAPrivateKey     []byte
-	RSAPrivateKeyPath string
-	RSAPassWord       string
-	PasswordEnvelope  *secu.PasswordEnvelopeKey `toml:"-" json:"-"`
+	OpenRSA                    bool
+	RSAPublicKey               []byte
+	RSAPublicKeyPath           string
+	RSAPrivateKey              []byte
+	RSAPrivateKeyPath          string
+	RSAPassWord                string
+	PasswordEnvelope           *secu.PasswordEnvelopeKey `toml:"-" json:"-"`
+	LoginReplayEntriesPerShard int
+	WriteReplayEntriesPerShard int
+	TrustedLoginProxies        []string
+	loginProxyRanges           []netip.Prefix
+}
+
+func (r *RSAConfig) InitLoginProxies() error {
+	r.loginProxyRanges = nil
+	for _, trusted := range r.TrustedLoginProxies {
+		prefix, err := netip.ParsePrefix(strings.TrimSpace(trusted))
+		if err != nil {
+			return fmt.Errorf("invalid HTTP.RSA.TrustedLoginProxies CIDR %q: %w", trusted, err)
+		}
+		r.loginProxyRanges = append(r.loginProxyRanges, prefix.Masked())
+	}
+	return nil
+}
+
+func (r RSAConfig) PasswordLoginSource(req *http.Request) netip.Addr {
+	addr, err := netip.ParseAddrPort(req.RemoteAddr)
+	if err != nil {
+		return netip.Addr{}
+	}
+	peer := addr.Addr().Unmap().WithZone("")
+	chain := strings.Join(req.Header.Values("X-Forwarded-For"), ",")
+	for chain != "" {
+		trusted := false
+		for _, prefix := range r.loginProxyRanges {
+			if prefix.Contains(peer) {
+				trusted = true
+				break
+			}
+		}
+		if !trusted {
+			break
+		}
+		idx := strings.LastIndexByte(chain, ',')
+		ip, err := netip.ParseAddr(strings.TrimSpace(chain[idx+1:]))
+		if err != nil || ip.Zone() != "" {
+			break
+		}
+		peer, chain = ip.Unmap(), chain[:max(idx, 0)]
+	}
+	return peer
 }
 
 type ShowCaptcha struct {
@@ -141,8 +186,7 @@ type RSAuth struct {
 // Design (see doc/api/mcp-oauth-as.md): stateless signed JWTs everywhere — the
 // client_id, authorization-request ticket, authorization code, access and
 // refresh tokens are all HS256 JWTs distinguished by a token_use claim and
-// signed with a key derived from JWTAuth.SigningKey (or SigningKey below),
-// cryptographically separate from the session-JWT key. The only shared state is
+// signed with a dedicated key. The only shared state is
 // a one-time-use guard for authorization codes in the shared Redis, so the AS
 // is correct across all center instances behind a load balancer.
 type MCPAuth struct {
@@ -159,16 +203,22 @@ type MCPAuth struct {
 	// "<base>/mcp". When both MCPAuth and RSAuth are enabled, set this equal to
 	// RSAuth.Audience so the two share one resource id.
 	Resource string
-	// SigningKey, when set, signs all MCP OAuth JWTs. Left empty a 32-byte key is
-	// derived from JWTAuth.SigningKey via HKDF-SHA256 (deterministic across
-	// instances, independent from the session key). Must be identical on every
-	// instance; never auto-generate per process.
-	SigningKey string
+	// SigningKey overrides the independent key generated in the shared database.
+	// An explicit key must be identical on every instance.
+	SigningKey          string
+	GeneratedSigningKey string `toml:"-" json:"-"`
 	// AccessTTL / RefreshTTL / CodeTTL are token lifetimes in seconds; zero
 	// values fall back to 3600 / 604800 / 60.
 	AccessTTL  int64
 	RefreshTTL int64
 	CodeTTL    int64
+}
+
+func (m MCPAuth) OAuthSigningKey() string {
+	if key := strings.TrimSpace(m.SigningKey); key != "" {
+		return key
+	}
+	return m.GeneratedSigningKey
 }
 
 func GinEngine(mode string, cfg Config, printBodyPaths func() map[string]struct{},

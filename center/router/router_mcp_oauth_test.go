@@ -21,6 +21,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt"
 	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -96,19 +97,17 @@ func TestMCPSignParseRoundTrip(t *testing.T) {
 }
 
 func TestMCPKeyIsolation(t *testing.T) {
-	// Derived-key router: MCPAuth.SigningKey empty so the key is HKDF'd from the
-	// session key — it must be deterministic AND independent from that key.
-	rt := &Router{}
-	rt.HTTP.JWTAuth = httpx.JWTAuth{SigningKey: "the-session-key"}
+	rt, _ := sessionRouter(t)
+	rt.HTTP.JWTAuth.SigningKey = "the-session-key"
 	rt.HTTP.MCPAuth = httpx.MCPAuth{Enable: true}
+	require.False(t, rt.mcpAuthEnabled())
+	require.NoError(t, InitAuthSigningKeys(rt.Ctx, &rt.HTTP))
+	require.True(t, rt.mcpAuthEnabled())
+	require.NotEqual(t, rt.HTTP.JWTAuth.SigningKey, rt.HTTP.MCPAuth.OAuthSigningKey())
 
-	k1, k2 := rt.mcpSigningKey(), rt.mcpSigningKey()
-	if !bytes.Equal(k1, k2) {
-		t.Fatal("derived key is not deterministic")
-	}
-	if string(k1) == "the-session-key" {
-		t.Fatal("derived key must not equal the session signing key")
-	}
+	peer := httpx.Config{MCPAuth: httpx.MCPAuth{Enable: true}}
+	require.NoError(t, InitAuthSigningKeys(rt.Ctx, &peer))
+	require.Equal(t, rt.HTTP.MCPAuth.OAuthSigningKey(), peer.MCPAuth.OAuthSigningKey())
 
 	// A token signed with the raw session key must NOT verify as an MCP token —
 	// this is what prevents a session JWT being accepted as an MCP access token.

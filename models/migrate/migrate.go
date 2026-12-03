@@ -248,6 +248,9 @@ func MigrateTables(db *gorm.DB) error {
 		tableOptions = "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
 	}
 	db = migrationDB(db, tableOptions)
+	if err := EnsureReportIdentityColumn(db); err != nil {
+		logger.Errorf("failed to widen users.belong: %v", err)
+	}
 	dts := []interface{}{&RecordingRule{}, &AlertRule{}, &AlertSubscribe{}, &AlertMute{},
 		&TaskRecord{}, &TaskTpl{}, &ChartShare{}, &Target{}, &Configs{}, &Datasource{}, &NotifyTpl{},
 		&Board{}, &BoardBusigroup{}, &Users{}, &SsoConfig{}, &models.BuiltinMetric{},
@@ -490,10 +493,29 @@ type BoardBusigroup struct {
 }
 
 type Users struct {
-	Belong         string `gorm:"column:belong;type:varchar(16);default:'';comment:belong"`
+	Belong         string `gorm:"column:belong;type:varchar(191);size:191;default:'';comment:belong"`
 	LastActiveTime int64  `gorm:"column:last_active_time;type:int;default:0;comment:last_active_time"`
 	Phone          string `gorm:"column:phone;type:varchar(1024);not null;default:''"`
 	Disabled       int    `gorm:"column:disabled;type:int;not null;default:0;comment:0:enabled 1:disabled"`
+}
+
+// EnsureReportIdentityColumn widens the legacy PostgreSQL column in place.
+// The GORM PostgreSQL migrator treats different varchar lengths as aliases
+// when generating ALTER COLUMN statements.
+func EnsureReportIdentityColumn(db *gorm.DB) error {
+	if !isPostgres(db) {
+		return nil
+	}
+	var narrow bool
+	if err := db.Raw(`SELECT EXISTS (SELECT 1 FROM pg_attribute
+		WHERE attrelid = to_regclass('users') AND attname = 'belong'
+		AND atttypid = 'varchar'::regtype AND atttypmod BETWEEN 4 AND 194)`).Scan(&narrow).Error; err != nil {
+		return err
+	}
+	if narrow {
+		return db.Exec("ALTER TABLE users ALTER COLUMN belong TYPE varchar(191)").Error
+	}
+	return nil
 }
 
 type SsoConfig struct {

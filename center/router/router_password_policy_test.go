@@ -94,7 +94,7 @@ func testPasswordEnvelope(t *testing.T, rt *Router) func(string, string, string)
 		require.NoError(t, err)
 		gcm, err := cipher.NewGCM(block)
 		require.NoError(t, err)
-		challenge, err := rt.signPasswordChallenge(purpose, subject)
+		challenge, err := rt.signPasswordChallenge(t.Context(), purpose, subject)
 		require.NoError(t, err)
 		nonce := make([]byte, gcm.NonceSize())
 		_, err = rand.Read(nonce)
@@ -154,7 +154,8 @@ func TestPasswordPolicyRoutesAllowRepairOfInvalidStoredPolicy(t *testing.T) {
 		Cval: `{"min_length":12,"max_length":64,"min_types":2}`,
 	}
 	require.NoError(t, models.ConfigsSet(rt.Ctx, config.Ckey, config.Cval))
-	require.NoError(t, rt.Ctx.DB.Model(&models.Configs{}).Where("ckey = ?", config.Ckey).UpdateColumn("cval", "invalid").Error)
+	require.NoError(t, rt.Ctx.DB.Model(&models.Configs{}).Where("ckey = ?", config.Ckey).UpdateColumn("cval", "").Error)
+	require.NoError(t, models.InitLocalAuth(rt.Ctx))
 	var reply struct {
 		models.PasswordPolicy
 		NeedsRepair bool `json:"needs_repair"`

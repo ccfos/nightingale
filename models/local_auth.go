@@ -2,9 +2,13 @@ package models
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ccfos/nightingale/v6/pkg/ctx"
 	"github.com/ccfos/nightingale/v6/pkg/secu"
@@ -27,8 +31,10 @@ var (
 // This singleton is also the transaction lock shared by policy and credential
 // writers. Its private key is outside the generic configs API.
 type localAuthState struct {
-	ID          int    `gorm:"primaryKey;autoIncrement:false"`
-	EnvelopePEM string `gorm:"type:text"`
+	ID                int    `gorm:"primaryKey;autoIncrement:false"`
+	EnvelopePEM       string `gorm:"type:text" json:"-"`
+	SessionSigningKey string `gorm:"type:varchar(64)" json:"-"`
+	MCPSigningKey     string `gorm:"type:varchar(64)" json:"-"`
 	PasswordTransport
 	ReportIdentitySettings
 }
@@ -68,7 +74,7 @@ func InitLocalAuth(c *ctx.Context) error {
 			}
 		}
 	}
-	for _, field := range []string{"EnvelopeReady", "DisableLegacyRSA", "ReportStopped", "ReportUsername"} {
+	for _, field := range []string{"EnvelopeReady", "DisableLegacyRSA", "ReportStopped", "ReportUsername", "SessionSigningKey", "MCPSigningKey"} {
 		if !db.Migrator().HasColumn(&localAuthState{}, field) {
 			if err := db.Migrator().AddColumn(&localAuthState{}, field); err != nil && !db.Migrator().HasColumn(&localAuthState{}, field) {
 				return err
@@ -104,9 +110,7 @@ func InitLocalAuth(c *ctx.Context) error {
 
 		for _, row := range rows {
 			if row.PasswordPolicySlot != nil && *row.PasswordPolicySlot == trustedPasswordPolicySlot {
-				if _, err := parsePasswordPolicy(row.Cval); err == nil {
-					continue
-				}
+				continue
 			}
 			// Unslotted data predates protected writes, even if it parses as a policy.
 			var original struct{ Cval *string }
@@ -176,11 +180,58 @@ func GetPasswordTransport(c *ctx.Context) (PasswordTransport, error) {
 
 func GetReportIdentitySettings(c *ctx.Context) (ReportIdentitySettings, error) {
 	var state localAuthState
-	err := DB(c).WithContext(c.Ctx).Select("report_stopped", "report_username").First(&state, localAuthID).Error
+	if err := DB(c).WithContext(c.Ctx).Select("report_stopped", "report_username").First(&state, localAuthID).Error; err != nil {
+		return ReportIdentitySettings{}, err
+	}
+	state.ReportUsername = strings.TrimSpace(state.ReportUsername)
 	if state.ReportUsername == "" {
 		state.ReportUsername = ReportServiceUsername
 	}
-	return state.ReportIdentitySettings, err
+	user := User{Username: state.ReportUsername}
+	if err := user.Verify(); err != nil {
+		return ReportIdentitySettings{}, fmt.Errorf("invalid configured report identity name: %w", err)
+	}
+	if utf8.RuneCountInString(user.Username) > 64 ||
+		strings.EqualFold(user.Username, "root") || strings.EqualFold(user.Username, "dash_report") ||
+		strings.EqualFold(user.Username, "n9e_dash_report_service") {
+		return ReportIdentitySettings{}, errors.New("configured report identity name is reserved or exceeds 64 characters")
+	}
+	return state.ReportIdentitySettings, nil
+}
+
+// LoadAuthSigningKeys provisions independent keys for the whole database pool.
+// Legacy configs values are deliberately excluded from signing.
+func LoadAuthSigningKeys(c *ctx.Context, session, mcp bool) (string, string, error) {
+	if !session && !mcp {
+		return "", "", nil
+	}
+	var state localAuthState
+	err := localAuthTransaction(c, func(tx *ctx.Context) error {
+		db := DB(tx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
+		if err := db.Select("session_signing_key", "mcp_signing_key").First(&state, localAuthID).Error; err != nil {
+			return err
+		}
+		keys := make(map[string]interface{}, 2)
+		if session && state.SessionSigningKey == "" {
+			state.SessionSigningKey = newAuthSigningKey()
+			keys["session_signing_key"] = state.SessionSigningKey
+		}
+		if mcp && state.MCPSigningKey == "" {
+			state.MCPSigningKey = newAuthSigningKey()
+			keys["mcp_signing_key"] = state.MCPSigningKey
+		}
+		if len(keys) == 0 {
+			return nil
+		}
+		return db.Model(&localAuthState{}).Where("id = ?", localAuthID).Updates(keys).Error
+	})
+	return state.SessionSigningKey, state.MCPSigningKey, err
+}
+
+func newAuthSigningKey() string {
+	var key [32]byte
+	rand.Read(key[:])
+	return base64.RawURLEncoding.EncodeToString(key[:])
 }
 
 func StopReportIdentity(c *ctx.Context) error {

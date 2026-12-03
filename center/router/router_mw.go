@@ -58,7 +58,7 @@ func (rt *Router) handleProxyUser(c *gin.Context) *models.User {
 		}
 	}
 
-	if user.IsDisabled() || user.IsReportService() {
+	if user.IsDisabled() || user.IsManagedReportIdentity() {
 		ginx.Bomb(http.StatusUnauthorized, models.ErrUserDisabled)
 	}
 

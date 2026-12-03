@@ -137,7 +137,7 @@ func isReportReadRoute(c *gin.Context) bool {
 		case "/api/n9e/datasource/query", "/api/n9e/builtin-boards-detail", "/api/n9e/query-range-batch", "/api/n9e/query-instant-batch",
 			"/api/n9e-plus/query-range-batch", "/api/n9e-plus/query-instant-batch", "/api/n9e-plus/query-batch",
 			"/api/n9e-plus/v2/query-batch", "/api/n9e-plus/log-query-batch", "/api/n9e-plus/logs-query", "/api/n9e-plus/ds-query",
-			"/api/n9e-plus/event-ts-query", "/api/n9e-plus/event-log-query", "/api/n9e-plus/event-enrich-data-preview",
+			"/api/n9e-plus/event-ts-query", "/api/n9e-plus/event-log-query",
 			"/api/n9e-plus/es-variable", "/api/n9e-plus/zabbix-groups", "/api/n9e-plus/zabbix-hosts", "/api/n9e-plus/zabbix-apps",
 			"/api/n9e-plus/zabbix-items", "/api/n9e-plus/zabbix-filter-items", "/api/n9e-plus/zabbix-version",
 			"/api/n9e-plus/cloudwatch-regions", "/api/n9e-plus/cloudwatch-namespaces", "/api/n9e-plus/cloudwatch-metric-names",

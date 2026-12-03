@@ -14,6 +14,9 @@ import (
 )
 
 func InitRSAConfig(ctx *ctx.Context, rsaConfig *httpx.RSAConfig) error {
+	if err := rsaConfig.InitLoginProxies(); err != nil {
+		return err
+	}
 	if rsaConfig.OpenRSA && rsaConfig.PasswordEnvelope == nil {
 		key, err := models.LoadPasswordEnvelopeKey(ctx)
 		if err != nil {

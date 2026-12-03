@@ -81,7 +81,9 @@ func Initialize(configDir string, cryptoKey string) (func(), error) {
 	isRootInit := models.InitRoot(ctx)
 	models.InitDefaultAIAgent(ctx)
 
-	config.HTTP.JWTAuth.SigningKey = models.InitJWTSigningKey(ctx)
+	if err := centerrt.InitAuthSigningKeys(ctx, &config.HTTP); err != nil {
+		return nil, fmt.Errorf("failed to initialize auth signing keys: %w", err)
+	}
 
 	err = rsa.InitRSAConfig(ctx, &config.HTTP.RSA)
 	if err != nil {

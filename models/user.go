@@ -157,9 +157,30 @@ const (
 )
 
 func (u *User) IsReportService() bool {
-	// Normal users always store a digest. The sentinel and system creator
-	// together distinguish a managed row without depending on its name.
-	return u.CreateBy == ReportServiceOwner && u.Password == "!"
+	return u.Belong == ReportServiceOwner ||
+		(u.Belong != RetiredReportOwner && u.CreateBy == ReportServiceOwner && u.Password == "!")
+}
+
+func (u *User) IsManagedReportIdentity() bool {
+	return u.Belong == RetiredReportOwner || u.IsReportService()
+}
+
+func excludeRetiredReportIdentity(db *gorm.DB) *gorm.DB {
+	return db.Where("(belong IS NULL OR belong <> ?)", RetiredReportOwner)
+}
+
+func checkRetiredReportUpdate(tx *gorm.DB, id int64, result *gorm.DB) error {
+	if result.Error != nil || result.RowsAffected > 0 {
+		return result.Error
+	}
+	var retired int64
+	if err := tx.Model(&User{}).Where("id = ? AND belong = ?", id, RetiredReportOwner).Count(&retired).Error; err != nil {
+		return err
+	}
+	if retired != 0 {
+		return errors.New("the retired report identity cannot be updated")
+	}
+	return nil
 }
 
 // UpdateDisabled 只更新禁用状态，不碰角色、团队等其他字段，保证禁用可逆且无损。
@@ -169,22 +190,25 @@ func (u *User) UpdateDisabled(ctx *ctx.Context, disabled int, updateBy string) e
 	if u.Id == 0 {
 		return errors.New("user id is required")
 	}
-	if disabled != UserDisabled && u.Belong == RetiredReportOwner {
-		return errors.New("the retired report identity cannot be enabled")
-	}
-
 	return DB(ctx).Transaction(func(tx *gorm.DB) error {
+		query := tx.Model(&User{}).Where("id = ?", u.Id)
 		if disabled == UserDisabled {
 			if err := ensureEnabledAdminRemains(tx, u.Id, "disable"); err != nil {
 				return err
 			}
+		} else {
+			query = excludeRetiredReportIdentity(query)
 		}
 
-		return tx.Model(&User{}).Where("id = ?", u.Id).Updates(map[string]interface{}{
+		result := query.Updates(map[string]interface{}{
 			"disabled":  disabled,
 			"update_at": time.Now().Unix(),
 			"update_by": updateBy,
-		}).Error
+		})
+		if disabled == UserDisabled {
+			return result.Error
+		}
+		return checkRetiredReportUpdate(tx, u.Id, result)
 	})
 }
 
@@ -212,7 +236,7 @@ func ensureEnabledAdminRemains(tx *gorm.DB, id int64, action string) error {
 	target.RolesLst = strings.Fields(target.Roles)
 
 	// 已被禁用的管理员本来就不算「可用管理员」，删掉它不会让谁失去管理入口
-	if !target.IsAdmin() || target.IsDisabled() || target.IsReportService() {
+	if !target.IsAdmin() || target.IsDisabled() || target.IsManagedReportIdentity() {
 		return nil
 	}
 
@@ -244,7 +268,7 @@ func lockAdminUsers(tx *gorm.DB) error {
 // 也就是「这次禁用/删除做完之后还剩几个人进得来」
 func countEnabledAdminsExcept(tx *gorm.DB, excludeId int64) (int64, error) {
 	var users []User
-	if err := tx.Model(&User{}).Select("roles", "create_by", "password").
+	if err := tx.Model(&User{}).Select("roles", "belong", "create_by", "password").
 		Where("roles LIKE ? AND disabled = ? AND id <> ?", "%"+AdminRole+"%", UserEnabled, excludeId).
 		Find(&users).Error; err != nil {
 		return 0, err
@@ -252,7 +276,7 @@ func countEnabledAdminsExcept(tx *gorm.DB, excludeId int64) (int64, error) {
 	var count int64
 	for _, user := range users {
 		user.RolesLst = strings.Fields(user.Roles)
-		if user.IsAdmin() && !user.IsReportService() {
+		if user.IsAdmin() && !user.IsManagedReportIdentity() {
 			count++
 		}
 	}
@@ -430,7 +454,18 @@ func (u *User) Update(ctx *ctx.Context, selectField interface{}, selectFields ..
 		}
 	}
 
-	return DB(ctx).Model(u).Select(selectField, selectFields...).Updates(u).Error
+	db := DB(ctx)
+	result := db.Model(u).Where("COALESCE(belong, '') NOT IN (?, ?)", ReportServiceOwner, RetiredReportOwner).
+		Where("NOT (COALESCE(create_by, '') = ? AND COALESCE(password, '') = ?)", ReportServiceOwner, "!").
+		Select(selectField, selectFields...).Updates(u)
+	if result.Error != nil || result.RowsAffected > 0 {
+		return result.Error
+	}
+	_, _, managed, err := UserSessionStatusByID(ctx, u.Id)
+	if err == nil && managed {
+		return errors.New("managed report identity cannot be linked to an external provider")
+	}
+	return err
 }
 
 func (u *User) UpdateAllFields(ctx *ctx.Context) error {
@@ -438,7 +473,7 @@ func (u *User) UpdateAllFields(ctx *ctx.Context) error {
 }
 
 func (u *User) UpdateAllFieldsWithPassword(origin *ctx.Context, password string) error {
-	if u.IsReportService() {
+	if u.IsManagedReportIdentity() {
 		return errors.New("managed report identity does not accept password credentials")
 	}
 	return SaveLocalPassword(origin, u.Username, password, func(tx *ctx.Context, digest string) error {
@@ -455,18 +490,22 @@ func (u *User) updateAllFields(ctx *ctx.Context, omit ...string) error {
 	u.UpdateAt = time.Now().Unix()
 	// 禁用状态只由 UpdateDisabled 维护：资料表单是先读后写的，读到的是禁用前的快照，
 	// 中间管理员完成禁用的话，这里的整表写回会把 disabled 又刷成 0
-	return DB(ctx).Model(u).Select("*").Omit(omit...).Updates(u).Error
+	db := DB(ctx)
+	result := excludeRetiredReportIdentity(db.Model(u)).Select("*").Omit(append(omit, "belong", "create_by")...).Updates(u)
+	return checkRetiredReportUpdate(db, u.Id, result)
 }
 
 func (u *User) UpdatePassword(ctx *ctx.Context, password, updateBy string) error {
-	if u.IsReportService() {
+	if u.IsManagedReportIdentity() {
 		return errors.New("managed report identity does not accept password credentials")
 	}
-	return DB(ctx).Model(u).Updates(map[string]interface{}{
+	db := DB(ctx)
+	result := excludeRetiredReportIdentity(db.Model(u)).Updates(map[string]interface{}{
 		"password":  password,
 		"update_at": time.Now().Unix(),
 		"update_by": updateBy,
-	}).Error
+	})
+	return checkRetiredReportUpdate(db, u.Id, result)
 }
 
 func (u *User) AddToUserGroups(ctx *ctx.Context, userGroupIds []int64) error {
@@ -698,7 +737,8 @@ func UserSessionStatusByID(ctx *ctx.Context, id int64) (exists, disabled, manage
 		Managed  bool
 	}
 	err = DB(ctx).Model(&User{}).
-		Select("disabled, (create_by = ? AND password = ?) AS managed", ReportServiceOwner, "!").Where("id = ?", id).Find(&rows).Error
+		Select("disabled, (COALESCE(belong, '') IN (?, ?) OR (create_by = ? AND password = ?)) AS managed",
+			ReportServiceOwner, RetiredReportOwner, ReportServiceOwner, "!").Where("id = ?", id).Find(&rows).Error
 	if err != nil || len(rows) == 0 {
 		return false, false, false, err
 	}
@@ -728,7 +768,7 @@ func InitRoot(ctx *ctx.Context) bool {
 		os.Exit(1)
 	}
 
-	if user == nil {
+	if user == nil || user.IsManagedReportIdentity() {
 		return false
 	}
 
@@ -880,7 +920,7 @@ func PassLogin(ctx *ctx.Context, redis storage.Redis, username, pass string) (*U
 		return nil, fmt.Errorf("Username or password invalid")
 	}
 
-	if user.IsDisabled() || user.IsReportService() {
+	if user.IsDisabled() || user.IsManagedReportIdentity() {
 		return nil, errors.New(ErrUserDisabled)
 	}
 

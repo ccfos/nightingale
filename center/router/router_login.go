@@ -94,7 +94,7 @@ func (rt *Router) loginPost(c *gin.Context) {
 		return
 	}
 
-	if user.IsDisabled() || user.IsReportService() {
+	if user.IsDisabled() || user.IsManagedReportIdentity() {
 		ginx.NewRender(c).Message(models.ErrUserDisabled)
 		return
 	}
@@ -220,7 +220,7 @@ func (rt *Router) refreshPost(c *gin.Context) {
 		// 账号已被禁用：顺手把这条会话从 redis 里清掉，并让刷新失败。
 		// 不然前端拿到接口 401 会来刷 token、刷成功又整页重载、再 401，
 		// 页面就一直白屏转圈，等不到登录页
-		if u.IsDisabled() || u.IsReportService() {
+		if u.IsDisabled() || u.IsManagedReportIdentity() {
 			rt.deleteAuth(c.Request.Context(), refreshUuid)
 			rt.deleteAuth(c.Request.Context(), strings.Split(refreshUuid, "++")[0])
 			ginx.NewRender(c, http.StatusUnauthorized).Message(models.ErrUserDisabled)
@@ -337,7 +337,7 @@ func (rt *Router) loginCallback(c *gin.Context) {
 	}
 
 	// 与本文件其余失败分支一致：回调统一返回 CallbackOutput + 错误，前端据此提示
-	if user.IsDisabled() || user.IsReportService() {
+	if user.IsDisabled() || user.IsManagedReportIdentity() {
 		ginx.NewRender(c).Data(CallbackOutput{}, errors.New(models.ErrUserDisabled))
 		return
 	}
@@ -434,7 +434,7 @@ func (rt *Router) loginCallbackCas(c *gin.Context) {
 	}
 
 	// 与本文件其余失败分支一致：回调统一返回 CallbackOutput + 错误，前端据此提示
-	if user.IsDisabled() || user.IsReportService() {
+	if user.IsDisabled() || user.IsManagedReportIdentity() {
 		ginx.NewRender(c).Data(CallbackOutput{}, errors.New(models.ErrUserDisabled))
 		return
 	}
@@ -546,7 +546,7 @@ func (rt *Router) loginCallbackDingTalk(c *gin.Context) {
 	}
 
 	// 与本文件其余失败分支一致：回调统一返回 CallbackOutput + 错误，前端据此提示
-	if user.IsDisabled() || user.IsReportService() {
+	if user.IsDisabled() || user.IsManagedReportIdentity() {
 		ginx.NewRender(c).Data(CallbackOutput{}, errors.New(models.ErrUserDisabled))
 		return
 	}
@@ -642,7 +642,7 @@ func (rt *Router) loginCallbackFeiShu(c *gin.Context) {
 	}
 
 	// 与本文件其余失败分支一致：回调统一返回 CallbackOutput + 错误，前端据此提示
-	if user.IsDisabled() || user.IsReportService() {
+	if user.IsDisabled() || user.IsManagedReportIdentity() {
 		ginx.NewRender(c).Data(CallbackOutput{}, errors.New(models.ErrUserDisabled))
 		return
 	}
@@ -709,7 +709,7 @@ func (rt *Router) loginCallbackOAuth(c *gin.Context) {
 	}
 
 	// 与本文件其余失败分支一致：回调统一返回 CallbackOutput + 错误，前端据此提示
-	if user.IsDisabled() || user.IsReportService() {
+	if user.IsDisabled() || user.IsManagedReportIdentity() {
 		ginx.NewRender(c).Data(CallbackOutput{}, errors.New(models.ErrUserDisabled))
 		return
 	}
@@ -937,7 +937,7 @@ func (rt *Router) rsaConfigGet(c *gin.Context) {
 			return
 		}
 		if usableEnvelope {
-			challenge, err := rt.signPasswordChallenge(purpose, subject)
+			challenge, err := rt.signPasswordChallenge(c.Request.Context(), purpose, subject)
 			ginx.Dangerous(err)
 			out.PasswordEnvelopeVersion = secu.PasswordEnvelopeVersion
 			out.PasswordEnvelopePublicKey = rt.HTTP.RSA.PasswordEnvelope.PublicKey()

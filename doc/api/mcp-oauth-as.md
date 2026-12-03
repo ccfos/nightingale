@@ -14,7 +14,7 @@ the "**self-hosted, no external IdP**" scenario. It is disabled by default and s
 
 ## 2. Design highlights (streamlined v2)
 
-- **Stateless first**: client_id, authorization-request tickets, authorization codes, access tokens, and refresh tokens are **all HS256-signed JWTs**, distinguished by a `token_use` claim. The signing key is **derived via HKDF-SHA256** from `JWTAuth.SigningKey` (cryptographically isolated from the session key — an MCP token cannot be used as a session token, and vice versa).
+- **Stateless first**: client_id, authorization-request tickets, authorization codes, access tokens, and refresh tokens are **all HS256-signed JWTs**, distinguished by a `token_use` claim. The authorization server signs with a dedicated MCP key. If `MCPAuth.SigningKey` is empty, all instances obtain the same independently generated key from the protected database state.
 - **The only shared state**: authorization codes are single-use — redeeming one performs a single Redis `SetNX` on the code's `jti`, and a replay is rejected. This is **atomic and safe across instances** (multiple n9e center instances share the same Redis).
 - **No refresh rotation**: refresh tokens in this version are stateless with no reuse detection; revocation relies on a short TTL or on rotating the signing key. If you need public-internet, multi-tenant grade security, refresh rotation can be added later.
 - **Consent lives in the frontend**: n9e sessions are header/Bearer based with no cookies, so after validation `/oauth/authorize` **302-redirects to the frontend SPA route `/oauth-consent`**. The SPA (which holds the token and supports SSO login) shows the consent page and then calls the protected decision API to issue the authorization code.
@@ -36,8 +36,8 @@ Issuer = "https://n9e.example.com"
 # to RSAuth.Audience, then to "<base>/mcp". When RSAuth is also enabled, setting it to the same value
 # as RSAuth.Audience is recommended
 Resource = "https://n9e.example.com/mcp"
-# If empty, derived from JWTAuth.SigningKey via HKDF (recommended). With multiple instances it must be
-# identical on every instance — never generate it randomly per process
+# If empty, load an independent key generated in the shared database.
+# An explicit value must be identical on all instances.
 # SigningKey = ""
 # Lifetimes in seconds; leave at 0 for the defaults: access 3600 / refresh 604800 / code 60
 # AccessTTL = 3600
@@ -50,10 +50,10 @@ Resource = "https://n9e.example.com/mcp"
 | Enable | false | Master switch for the built-in AS. When off, every `/oauth/*` endpoint returns 404 and behavior is unchanged |
 | Issuer | "" | Canonical URL of the AS. **Required with multiple instances**, otherwise each instance derives its own value from the request and they may diverge |
 | Resource | "" | The access token's `aud`; empty → RSAuth.Audience → `<base>/mcp` |
-| SigningKey | "" | If empty, derived from `JWTAuth.SigningKey` via HKDF (isolated from sessions, identical across instances) |
+| SigningKey | "" | If empty, use the independent key generated in the shared database |
 | AccessTTL/RefreshTTL/CodeTTL | 3600/604800/60 | Seconds |
 
-> ⚠️ **Multi-instance constraints**: (1) `SigningKey` (or the `JWTAuth.SigningKey` it is derived from) must be **byte-for-byte identical on every instance** — never generate it randomly per process, or tokens will only validate on the instance that issued them. (2) With multiple instances, **set `Issuer`/`Resource` explicitly** instead of relying on request-based derivation. (3) Apart from the single-use authorization code (shared Redis), everything is stateless, so **never use an in-process cache** to store codes or tickets.
+> ⚠️ **Multi-instance constraints**: (1) Use the same protected database for the generated key across instances. When `SigningKey` is configured, set the same value on every instance. (2) With multiple instances, **set `Issuer`/`Resource` explicitly** instead of relying on request-based derivation. (3) Apart from the single-use authorization code (shared Redis), everything is stateless, so **never use an in-process cache** to store codes or tickets.
 
 ## 5. Endpoints
 
@@ -107,7 +107,7 @@ curl -s -XPOST $BASE/mcp -H "Authorization: Bearer $ACCESS" -H 'Content-Type: ap
 ## 8. Code involved
 
 - `pkg/httpx/httpx.go` — the `MCPAuth` configuration
-- `center/router/router_mcp_oauth.go` — all AS endpoints, the decision API, and the JWT/PKCE/HKDF/single-use-code helpers
+- `center/router/router_mcp_oauth.go` — all AS endpoints, the decision API, and the JWT/PKCE/single-use-code helpers
 - `center/router/router_rsauth.go` — the discovery-chain switch broadened to `rsAuthEnabled() || mcpAuthEnabled()`; the `authorization_servers` of `oauthProtectedResource` now includes n9e itself
 - `center/router/router_mw.go` — the builtin branch of `tokenAuth()` (MCP key signature validation, ordered ahead of the external-IdP RS); `agentOAuthScope` (restricts OAuth acceptance to `/a2a` and `/mcp`)
 - `center/router/router_a2a.go` / `router.go` — endpoint registration (public `/oauth/*` at the root, decision API under `/api/n9e`)

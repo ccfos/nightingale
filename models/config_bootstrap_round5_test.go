@@ -7,20 +7,33 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestInitJWTSigningKey_PersistsAndReusesGeneratedKey(t *testing.T) {
+func TestAuthSigningKeysRotateLegacyConfigAndStayPrivate(t *testing.T) {
 	c := pipelineContext(t, &Configs{})
-
-	first := InitJWTSigningKey(c)
-	second := InitJWTSigningKey(c)
-
-	require.Len(t, first, 32)
+	legacy := Configs{Ckey: JWT_SIGNING_KEY, Cval: "legacy-signing-key"}
+	require.NoError(t, DB(c).Create(&legacy).Error)
+	require.NoError(t, InitLocalAuth(c))
+	first, mcp, err := LoadAuthSigningKeys(c, true, true)
+	require.NoError(t, err)
+	require.Len(t, first, 43)
+	require.Len(t, mcp, 43)
+	require.NotEqual(t, first, mcp)
+	require.NotEqual(t, legacy.Cval, first)
+	second, again, err := LoadAuthSigningKeys(c, true, true)
+	require.NoError(t, err)
 	require.Equal(t, first, second)
-	stored, err := ConfigsGet(c, JWT_SIGNING_KEY)
+	require.Equal(t, mcp, again)
+
+	stored, err := ConfigsGet(c, " JWT_SIGNING_KEY ")
 	require.NoError(t, err)
-	require.Equal(t, first, stored)
-	rows, err := ConfigsSelectByCkey(c, JWT_SIGNING_KEY)
+	require.Empty(t, stored)
+	rows, err := ConfigsGetAll(c)
 	require.NoError(t, err)
-	require.Len(t, rows, 1)
+	require.Empty(t, rows)
+	row, err := ConfigGet(c, legacy.Id)
+	require.NoError(t, err)
+	require.Nil(t, row)
+	require.Error(t, ConfigsSet(c, "JWT_SIGNING_KEY", "replacement"))
+	require.Error(t, (&Configs{Id: legacy.Id, Ckey: "renamed", Cval: "replacement"}).Update(c))
 }
 
 func TestInitSalt_PreservesGeneratedSaltAcrossRestarts(t *testing.T) {

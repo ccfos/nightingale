@@ -10,7 +10,7 @@ CREATE TABLE `users` (
     `contacts` varchar(1024),
     `maintainer` tinyint(1) not null default 0,
     `disabled` int not null default 0,
-    `belong` varchar(16) not null default '',
+    `belong` varchar(191) not null default '',
     `last_active_time` bigint not null default 0,
     `create_at` bigint not null default 0,
     `create_by` varchar(64) not null default '',
@@ -64,6 +64,8 @@ CREATE UNIQUE INDEX uniq_configs_password_policy ON configs (password_policy_slo
 CREATE TABLE IF NOT EXISTS local_auth_states (
     id integer PRIMARY KEY,
     envelope_pem text,
+    session_signing_key varchar(64),
+    mcp_signing_key varchar(64),
     envelope_v3_ready integer NOT NULL DEFAULT 0,
     disable_legacy_rsa integer NOT NULL DEFAULT 0,
     report_stopped integer NOT NULL DEFAULT 0,

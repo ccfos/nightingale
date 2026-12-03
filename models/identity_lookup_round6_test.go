@@ -154,3 +154,14 @@ func TestUserGetsBySso_MapsOnlyUsersFromSelectedIdentityProvider(t *testing.T) {
 	require.NotSame(t, users["alice"], users["bob"])
 	require.NotContains(t, users, "charlie")
 }
+
+func TestInitRootSkipsPersistedReportIdentityWithChangedPassword(t *testing.T) {
+	c := pipelineContext(t, &User{}, &Configs{})
+	root := &User{Username: "root", Password: "preview-value", Belong: ReportServiceOwner}
+	require.NoError(t, DB(c).Create(root).Error)
+	require.False(t, InitRoot(c))
+	stored, err := UserGetById(c, root.Id)
+	require.NoError(t, err)
+	require.Equal(t, root.Password, stored.Password)
+	require.True(t, stored.IsManagedReportIdentity())
+}

@@ -54,8 +54,8 @@ func (rt *Router) demoLogin(c *gin.Context) {
 	}
 
 	// 这个入口谁都能访问，绝不能签出管理员会话
-	if user == nil || user.IsDisabled() || user.IsAdmin() {
-		logx.Errorf(rctx, "demo login: user %q does not exist, is disabled or is an admin", conf.Username)
+	if user == nil || user.IsDisabled() || user.IsManagedReportIdentity() || user.IsAdmin() {
+		logx.Errorf(rctx, "demo login: user %q is unavailable or is an admin", conf.Username)
 		c.String(http.StatusForbidden, "demo login is not available")
 		return
 	}

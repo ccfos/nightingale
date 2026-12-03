@@ -16,6 +16,7 @@ import (
 
 	"github.com/ccfos/nightingale/v6/pkg/ctx"
 	"github.com/ccfos/nightingale/v6/pkg/secu"
+	"gorm.io/gorm"
 )
 
 const PasswordPolicyConfigKey = "password_policy"
@@ -43,14 +44,19 @@ var ErrStoredPasswordPolicy = errors.New("The saved password policy is invalid")
 var passwordBlocklist []byte
 
 func GetPasswordPolicy(ctx *ctx.Context) (PasswordPolicy, error) {
-	raw, err := ConfigsGet(ctx, PasswordPolicyConfigKey)
+	var row struct{ Cval *string }
+	err := builtinConfigByKey(DB(ctx).Model(&Configs{}), PasswordPolicyConfigKey).
+		Select("cval").Where("password_policy_slot = ?", trustedPasswordPolicySlot).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return defaultPasswordPolicy(), nil
+	}
 	if err != nil {
 		return PasswordPolicy{}, err
 	}
-	if raw == "" {
-		return defaultPasswordPolicy(), nil
+	if row.Cval == nil {
+		return defaultPasswordPolicy(), ErrStoredPasswordPolicy
 	}
-	policy, err := parsePasswordPolicy(raw)
+	policy, err := parsePasswordPolicy(*row.Cval)
 	if err != nil {
 		return defaultPasswordPolicy(), ErrStoredPasswordPolicy
 	}

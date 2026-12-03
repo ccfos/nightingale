@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +37,21 @@ type Configs struct { //ckey+external
 	PasswordPolicySlot *int   `json:"-" gorm:"uniqueIndex:uniq_configs_password_policy"`
 }
 
+var signingKeyConfigNames = []string{JWT_SIGNING_KEY, "mcp_signing_key"}
+
+func IsSigningKeyConfig(key string) bool {
+	for _, reserved := range signingKeyConfigNames {
+		if strings.EqualFold(strings.TrimSpace(key), reserved) {
+			return true
+		}
+	}
+	return false
+}
+
+func withoutSigningKeyConfigs(db *gorm.DB) *gorm.DB {
+	return db.Where("LOWER(TRIM(COALESCE(ckey, ''))) NOT IN ?", signingKeyConfigNames)
+}
+
 func (Configs) TableName() string {
 	return "configs"
 }
@@ -48,7 +64,7 @@ func configExternalEq(value int) clause.Eq {
 }
 
 func builtinConfigByKey(db *gorm.DB, key string) *gorm.DB {
-	query := db.Where("ckey = ?", key).Where(configExternalEq(0))
+	query := withoutSigningKeyConfigs(db).Where("ckey = ?", key).Where(configExternalEq(0))
 	var exactKey string
 	switch db.Dialector.Name() {
 	case "mysql":
@@ -136,34 +152,6 @@ func RefreshPhoneEncryptionCache(ctx *ctx.Context) error {
 	return LoadPhoneEncryptionConfig(ctx)
 }
 
-func InitJWTSigningKey(ctx *ctx.Context) string {
-	val, err := ConfigsGet(ctx, JWT_SIGNING_KEY)
-	if err != nil {
-		log.Fatalln("init jwt signing key in mysql", err)
-	}
-
-	if val != "" {
-		return val
-	}
-
-	content := fmt.Sprintf("%s%d%d%s", runner.Hostname, os.Getpid(), time.Now().UnixNano(), str.RandLetters(6))
-	key := str.MD5(content)
-	err = ConfigsSet(ctx, JWT_SIGNING_KEY, key)
-	if err != nil {
-		log.Fatalln("init jwt signing key in mysql", err)
-	}
-
-	// Re-read the stored value so all center instances converge on the SAME key even if
-	// they raced on a fresh database (each generated its own key and inserted a row).
-	// ConfigsGet returns a deterministic (lowest-id) row, so every instance now agrees.
-	val, err = ConfigsGet(ctx, JWT_SIGNING_KEY)
-	if err != nil {
-		log.Fatalln("init jwt signing key in mysql", err)
-	}
-
-	return val
-}
-
 // InitSalt generate random salt
 func InitSalt(ctx *ctx.Context) {
 	val, err := ConfigsGet(ctx, SALT)
@@ -199,7 +187,7 @@ func InitRSAPassWord(ctx *ctx.Context) (string, error) {
 		return "", errors.WithMessage(err, "failed to set rsa password")
 	}
 
-	// Re-read so all center instances converge on the same value (see InitJWTSigningKey).
+	// Re-read so all center instances converge on the same value.
 	val, err = ConfigsGet(ctx, RSA_PASSWORD)
 	if err != nil {
 		return "", errors.WithMessage(err, "failed to get rsa password after set")
@@ -208,6 +196,9 @@ func InitRSAPassWord(ctx *ctx.Context) (string, error) {
 }
 
 func ConfigsGet(ctx *ctx.Context, ckey string) (string, error) { //select built-in type configs
+	if IsSigningKeyConfig(ckey) {
+		return "", nil
+	}
 	if !ctx.IsCenter {
 		s, err := poster.GetByUrls[string](ctx, "/v1/n9e/config?key="+ckey)
 		return s, err
@@ -237,7 +228,7 @@ func ConfigsGetAll(ctx *ctx.Context) ([]*Configs, error) { // select built-in ty
 	}
 
 	var lst []*Configs
-	err := DB(ctx).Model(&Configs{}).Select("id, ckey, cval").
+	err := withoutSigningKeyConfigs(DB(ctx).Model(&Configs{})).Select("id, ckey, cval").
 		Where("ckey != ?", "").
 		Where(configExternalEq(0)).
 		Find(&lst).Error
@@ -252,6 +243,9 @@ func ConfigsSet(ctx *ctx.Context, ckey, cval string) error {
 	return ConfigsSetWithUname(ctx, ckey, cval, "default")
 }
 func ConfigsSetWithUname(origin *ctx.Context, ckey, cval, uName string) error { //built-in
+	if IsSigningKeyConfig(ckey) {
+		return errors.New("signing keys are managed by the server")
+	}
 	if ckey == PasswordPolicyConfigKey {
 		if _, err := parsePasswordPolicy(cval); err != nil {
 			return err
@@ -402,7 +396,7 @@ func ConfigsSelectByCkey(ctx *ctx.Context, ckey string) ([]Configs, error) {
 	}
 
 	var objs []Configs
-	err := DB(ctx).Where("ckey=?", ckey).Find(&objs).Error
+	err := withoutSigningKeyConfigs(DB(ctx)).Where("ckey=?", ckey).Find(&objs).Error
 	if err != nil {
 		return nil, errors.WithMessage(err, "failed to select conf")
 	}
@@ -411,7 +405,7 @@ func ConfigsSelectByCkey(ctx *ctx.Context, ckey string) ([]Configs, error) {
 
 func ConfigGet(ctx *ctx.Context, id int64) (*Configs, error) {
 	var objs []*Configs
-	err := DB(ctx).Where("id=?", id).Find(&objs).Error
+	err := withoutSigningKeyConfigs(DB(ctx)).Where("id=?", id).Find(&objs).Error
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +417,7 @@ func ConfigGet(ctx *ctx.Context, id int64) (*Configs, error) {
 
 func ConfigsGets(ctx *ctx.Context, prefix string, limit, offset int) ([]*Configs, error) {
 	var objs []*Configs
-	session := DB(ctx)
+	session := withoutSigningKeyConfigs(DB(ctx))
 	if prefix != "" {
 		session = session.Where("ckey like ?", prefix+"%")
 	}
@@ -447,6 +441,9 @@ func configByKey(db *gorm.DB, key string, external int) *gorm.DB {
 }
 
 func (c *Configs) add(ctx *ctx.Context) error {
+	if IsSigningKeyConfig(c.Ckey) {
+		return errors.New("signing keys are managed by the server")
+	}
 	slot, err := validatedPolicySlot(c.Ckey, c.Cval, c.External)
 	if err != nil {
 		return err
@@ -491,6 +488,9 @@ func (c *Configs) update(ctx *ctx.Context) error {
 		}
 		return err
 	}
+	if IsSigningKeyConfig(current.Ckey) || IsSigningKeyConfig(c.Ckey) {
+		return errors.New("signing keys are managed by the server")
+	}
 	key, value, external := c.Ckey, c.Cval, c.External
 	if key == "" {
 		key = current.Ckey
@@ -530,13 +530,13 @@ func (c *Configs) update(ctx *ctx.Context) error {
 
 func ConfigsDel(origin *ctx.Context, ids []int64) error {
 	return localAuthTransaction(origin, func(tx *ctx.Context) error {
-		return DB(tx).Where("id in ?", ids).Delete(&Configs{}).Error
+		return withoutSigningKeyConfigs(DB(tx)).Where("id in ?", ids).Delete(&Configs{}).Error
 	})
 }
 
 func ConfigsGetUserVariable(context *ctx.Context) ([]Configs, error) {
 	var objs []Configs
-	tx := DB(context).Where(configExternalEq(ConfigExternal)).Order("id desc")
+	tx := withoutSigningKeyConfigs(DB(context)).Where(configExternalEq(ConfigExternal)).Order("id desc")
 	err := tx.Find(&objs).Error
 	if err != nil {
 		return nil, errors.WithMessage(err, "failed to gets user variable")
@@ -586,6 +586,9 @@ func isCStyleIdentifier(str string) bool {
 func userVariableCheck(context *ctx.Context, ckey string, id int64, oldCkey string) error {
 	var objs []*Configs
 	var err error
+	if IsSigningKeyConfig(ckey) {
+		return errors.New("signing keys are managed by the server")
+	}
 	if !isCStyleIdentifier(ckey) {
 		return fmt.Errorf("invalid key(%q), please use ^[a-zA-Z_][a-zA-Z0-9_]*$ ", ckey)
 	}
