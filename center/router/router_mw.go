@@ -58,7 +58,7 @@ func (rt *Router) handleProxyUser(c *gin.Context) *models.User {
 		}
 	}
 
-	if user.IsDisabled() {
+	if user.IsDisabled() || user.IsReportService() {
 		ginx.Bomb(http.StatusUnauthorized, models.ErrUserDisabled)
 	}
 
@@ -636,6 +636,27 @@ func (rt *Router) createTokens(signingKey, userIdentity string) (*TokenDetails, 
 	}
 
 	return td, nil
+}
+
+// IssueManagedAccessToken is for server-owned workers. Only the access token is
+// registered; workers renew it in process without a password or a refresh token.
+func (rt *Router) IssueManagedAccessToken(ctx context.Context, user *models.User) (string, time.Duration, error) {
+	if user == nil || user.IsDisabled() || !user.IsReportService() || user.Id == 0 || rt.HTTP.JWTAuth.SigningKey == "" {
+		return "", 0, fmt.Errorf("managed identity is unavailable")
+	}
+	identity := fmt.Sprintf("%d-%s", user.Id, user.Username)
+	tokens, err := rt.createTokens(rt.HTTP.JWTAuth.SigningKey, identity)
+	if err != nil {
+		return "", 0, err
+	}
+	ttl := time.Until(time.Unix(tokens.AtExpires, 0))
+	if ttl <= 0 || tokens.AccessToken == "" {
+		return "", 0, fmt.Errorf("managed access token is invalid")
+	}
+	if err := rt.Redis.Set(ctx, rt.wrapJwtKey(tokens.AccessUuid), identity, ttl).Err(); err != nil {
+		return "", 0, err
+	}
+	return tokens.AccessToken, ttl, nil
 }
 
 func (rt *Router) verifyToken(signingKey, tokenString string) (*jwt.Token, error) {

@@ -107,11 +107,10 @@ func TestPasswordMatchesLegacyRSASupplementaryCharacters(t *testing.T) {
 	require.False(t, matches)
 }
 
-func TestLegacyRSABytesAreStoredAsUTF8(t *testing.T) {
+func TestLegacyRSAWritesRetainOldHashRepresentation(t *testing.T) {
 	ctx := pipelineContext(t, &Configs{})
-	const clear = "Rooks99🦉"
 	const legacy = "Rooks99\xed\xa0\xbe\xed\xb6\x89"
-	expected, err := CryptoPass(ctx, clear)
+	expected, err := CryptoPass(ctx, legacy)
 	require.NoError(t, err)
 	require.NoError(t, SaveLocalPassword(ctx, "alice", legacy, func(_ *ctxpkg.Context, digest string) error {
 		require.Equal(t, expected, digest)
@@ -136,31 +135,42 @@ func TestPasswordPolicyKeyIsExactWithCaseInsensitiveConfigCollation(t *testing.T
 	require.NoError(t, (&Configs{Ckey: PasswordPolicyConfigKey, Cval: `{"min_length":12,"max_length":20,"min_types":2}`}).Add(ctx))
 	require.NoError(t, ConfigsSet(ctx, otherKey, "updated"))
 	var current Configs
-	require.NoError(t, DB(ctx).Where("password_policy_slot = ?", localAuthID).First(&current).Error)
+	require.NoError(t, DB(ctx).Where("password_policy_slot = ?", trustedPasswordPolicySlot).First(&current).Error)
 	require.NoError(t, (&Configs{Id: current.Id, Cval: `{"min_length":13,"max_length":20,"min_types":2}`}).Update(ctx))
 	policy, err = GetPasswordPolicy(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 13, policy.MinLength)
 }
 
-func TestPasswordPolicyMigrationArchivesInvalidAndDuplicateRows(t *testing.T) {
+func TestPasswordPolicyMigrationArchivesUntrustedRowsWithoutChangingOtherConfigs(t *testing.T) {
 	c := pipelineContext(t, &Configs{})
+	const valid = `{"min_length":13,"max_length":20,"min_types":2}`
+	previewSlot := 1
 	require.NoError(t, DB(c).Create(&[]Configs{
 		{Id: 10, Ckey: PasswordPolicyConfigKey, Cval: "unrelated old value"},
-		{Id: 11, Ckey: PasswordPolicyConfigKey, Cval: `{"min_length":13,"max_length":20,"min_types":2}`},
-		{Id: 12, Ckey: PasswordPolicyConfigKey, Cval: `{"min_length":14,"max_length":20,"min_types":2}`},
+		{Id: 11, Ckey: PasswordPolicyConfigKey, Cval: valid},
+		{Id: 12, Ckey: PasswordPolicyConfigKey, Cval: valid, PasswordPolicySlot: &previewSlot},
+		{Id: 15, Ckey: "legacy_password_policy_10", Cval: "business config"},
 	}).Error)
-	require.NoError(t, InitLocalAuth(c))
 	require.NoError(t, InitLocalAuth(c))
 	policy, err := GetPasswordPolicy(c)
 	require.NoError(t, err)
+	require.Equal(t, 8, policy.MinLength)
+	var archived []passwordPolicyArchive
+	require.NoError(t, DB(c).Order("id").Find(&archived).Error)
+	require.Len(t, archived, 3)
+	require.EqualValues(t, 10, archived[0].ID)
+	require.Equal(t, "unrelated old value", *archived[0].Cval)
+	require.Equal(t, valid, *archived[1].Cval)
+	other, err := ConfigsGet(c, "legacy_password_policy_10")
+	require.NoError(t, err)
+	require.Equal(t, "business config", other)
+
+	require.NoError(t, ConfigsSetWithUname(c, PasswordPolicyConfigKey, valid, "admin"))
+	require.NoError(t, InitLocalAuth(c))
+	policy, err = GetPasswordPolicy(c)
+	require.NoError(t, err)
 	require.Equal(t, 13, policy.MinLength)
-	archived, err := ConfigsGet(c, "legacy_password_policy_10")
-	require.NoError(t, err)
-	require.Equal(t, "unrelated old value", archived)
-	count, err := Count(DB(c).Model(&Configs{}).Where("ckey = ?", PasswordPolicyConfigKey))
-	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
 }
 
 func TestConcurrentInitialPasswordPolicySavesUseOneRow(t *testing.T) {

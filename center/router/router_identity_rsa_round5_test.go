@@ -207,7 +207,7 @@ func TestLoginPost_RSARejectsInvalidCiphertextWithoutCreatingSession(t *testing.
 
 	w := identityRequest(t, rt, rt.loginPost, loginForm{Username: "alice", Password: "invalid"}, "0", nil)
 
-	require.Contains(t, identityReply(t, w, nil), "decryption error")
+	require.Equal(t, "Username or password invalid", identityReply(t, w, nil))
 	require.Empty(t, server.Keys())
 	var saved models.User
 	require.NoError(t, rt.Ctx.DB.First(&saved, 1).Error)

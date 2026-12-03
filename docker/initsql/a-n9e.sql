@@ -65,8 +65,25 @@ CREATE TABLE `configs` (
     `create_by` varchar(64) NOT NULL DEFAULT '' COMMENT 'create_by',
     `update_at` bigint DEFAULT 0 COMMENT 'update_at',
     `update_by` varchar(64) NOT NULL DEFAULT '' COMMENT 'update_by',
+    password_policy_slot bigint,
     PRIMARY KEY (`id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
+CREATE UNIQUE INDEX uniq_configs_password_policy ON configs (password_policy_slot);
+
+CREATE TABLE IF NOT EXISTS local_auth_states (
+    id bigint PRIMARY KEY,
+    envelope_pem text,
+    envelope_ready tinyint(1) NOT NULL DEFAULT 0,
+    disable_legacy_rsa tinyint(1) NOT NULL DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS password_policy_archives (
+    id bigint PRIMARY KEY,
+    ckey varchar(191) NOT NULL,
+    cval text,
+    archived_at bigint NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 
 CREATE TABLE `role` (
     `id` bigint unsigned not null auto_increment,

@@ -3,6 +3,7 @@ package router
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/ccfos/nightingale/v6/models"
@@ -105,15 +106,10 @@ func (rt *Router) userAddPost(c *gin.Context) {
 	var f userAddForm
 	ginx.BindJSON(c, &f)
 
-	authPassWord := f.Password
-	if rt.HTTP.RSA.OpenRSA {
-		decPassWord, err := secu.DecryptPassword(f.Password, rt.HTTP.RSA.RSAPrivateKey, rt.HTTP.RSA.RSAPassWord, rt.HTTP.RSA.PasswordEnvelope)
-		if err != nil {
-			logger.Errorf("RSA Decrypt failed: %v username: %s", err, f.Username)
-			ginx.NewRender(c).Message(err)
-			return
-		}
-		authPassWord = decPassWord
+	authPassWord, err := rt.readPasswordSubmission(c, f.Password, "create", f.Username)
+	if err != nil {
+		ginx.NewRender(c).Message(err)
+		return
 	}
 
 	if len(f.Roles) == 0 {
@@ -135,7 +131,7 @@ func (rt *Router) userAddPost(c *gin.Context) {
 	}
 
 	ginx.Dangerous(u.Verify())
-	ginx.NewRender(c).Message(models.SaveLocalPassword(rt.Ctx, u.Username, authPassWord, func(tx *ctx.Context, digest string) error {
+	ginx.NewRender(c).Message(models.SaveLocalPassword(rt.Ctx.WithContext(c.Request.Context()), u.Username, authPassWord, func(tx *ctx.Context, digest string) error {
 		u.Password = digest
 		return u.Add(tx)
 	}))
@@ -171,11 +167,10 @@ func (rt *Router) userProfilePutByService(c *gin.Context) {
 	target := User(rt.Ctx, ginx.UrlParamInt64(c, "id"))
 
 	clear := f.Password
-	if clear != "" && rt.HTTP.RSA.OpenRSA {
+	if clear != "" {
 		var err error
-		clear, err = secu.DecryptPassword(clear, rt.HTTP.RSA.RSAPrivateKey, rt.HTTP.RSA.RSAPassWord, rt.HTTP.RSA.PasswordEnvelope)
+		clear, err = rt.readPasswordSubmission(c, clear, "service-update", strconv.FormatInt(target.Id, 10))
 		if err != nil {
-			logger.Errorf("RSA Decrypt failed: %v username: %s", err, target.Username)
 			ginx.NewRender(c).Message(err)
 			return
 		}
@@ -190,7 +185,7 @@ func (rt *Router) userProfilePutByService(c *gin.Context) {
 	target.UpdateBy = Username(c)
 
 	if f.Password != "" {
-		ginx.NewRender(c).Message(target.UpdateAllFieldsWithPassword(rt.Ctx, clear))
+		ginx.NewRender(c).Message(target.UpdateAllFieldsWithPassword(rt.Ctx.WithContext(c.Request.Context()), clear))
 		return
 	}
 	ginx.NewRender(c).Message(target.UpdateAllFields(rt.Ctx))
@@ -234,19 +229,14 @@ func (rt *Router) userPasswordPut(c *gin.Context) {
 
 	target := User(rt.Ctx, ginx.UrlParamInt64(c, "id"))
 
-	authPassWord := f.Password
-	if rt.HTTP.RSA.OpenRSA {
-		decPassWord, err := secu.DecryptPassword(f.Password, rt.HTTP.RSA.RSAPrivateKey, rt.HTTP.RSA.RSAPassWord, rt.HTTP.RSA.PasswordEnvelope)
-		if err != nil {
-			logger.Errorf("RSA Decrypt failed: %v username: %s", err, target.Username)
-			ginx.NewRender(c).Message(err)
-			return
-		}
-		authPassWord = decPassWord
+	authPassWord, err := rt.readPasswordSubmission(c, f.Password, "reset", strconv.FormatInt(target.Id, 10))
+	if err != nil {
+		ginx.NewRender(c).Message(err)
+		return
 	}
 
 	operator := c.MustGet("username").(string)
-	ginx.NewRender(c).Message(models.SaveLocalPassword(rt.Ctx, target.Username, authPassWord, func(tx *ctx.Context, digest string) error {
+	ginx.NewRender(c).Message(models.SaveLocalPassword(rt.Ctx.WithContext(c.Request.Context()), target.Username, authPassWord, func(tx *ctx.Context, digest string) error {
 		return target.UpdatePassword(tx, digest, operator)
 	}))
 }

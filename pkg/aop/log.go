@@ -59,6 +59,8 @@ func (c *LoggerConfig) ContainsPath(path string) bool {
 
 func passwordRequest(method, path string) bool {
 	switch method {
+	case http.MethodGet:
+		return path == "/api/n9e/auth/rsa-config"
 	case http.MethodPost:
 		return path == "/api/n9e/auth/login" || path == "/api/n9e/users" || path == "/v1/n9e/users"
 	case http.MethodPut:

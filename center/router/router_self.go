@@ -2,16 +2,15 @@ package router
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/ccfos/nightingale/v6/models"
 	"github.com/ccfos/nightingale/v6/pkg/flashduty"
 	"github.com/ccfos/nightingale/v6/pkg/ginx"
 	"github.com/ccfos/nightingale/v6/pkg/ormx"
-	"github.com/ccfos/nightingale/v6/pkg/secu"
 	"github.com/google/uuid"
 
 	"github.com/gin-gonic/gin"
-	"github.com/toolkits/pkg/logger"
 )
 
 func (rt *Router) selfProfileGet(c *gin.Context) {
@@ -64,26 +63,18 @@ func (rt *Router) selfPasswordPut(c *gin.Context) {
 	ginx.BindJSON(c, &f)
 	user := c.MustGet("user").(*models.User)
 
-	newPassWord := f.NewPass
-	oldPassWord := f.OldPass
-	if rt.HTTP.RSA.OpenRSA {
-		var err error
-		newPassWord, err = secu.DecryptPassword(f.NewPass, rt.HTTP.RSA.RSAPrivateKey, rt.HTTP.RSA.RSAPassWord, rt.HTTP.RSA.PasswordEnvelope)
-		if err != nil {
-			logger.Errorf("RSA Decrypt failed: %v username: %s", err, user.Username)
-			ginx.NewRender(c).Message(err)
-			return
-		}
-
-		oldPassWord, err = secu.DecryptPassword(f.OldPass, rt.HTTP.RSA.RSAPrivateKey, rt.HTTP.RSA.RSAPassWord, rt.HTTP.RSA.PasswordEnvelope)
-		if err != nil {
-			logger.Errorf("RSA Decrypt failed: %v username: %s", err, user.Username)
-			ginx.NewRender(c).Message(err)
-			return
-		}
+	subject := strconv.FormatInt(user.Id, 10)
+	oldPassword, err := rt.readPasswordSubmission(c, f.OldPass, "change-old", subject)
+	if err != nil {
+		ginx.NewRender(c).Message(err)
+		return
 	}
-
-	ginx.NewRender(c).Message(user.ChangePassword(rt.Ctx, oldPassWord, newPassWord))
+	newPassword, err := rt.readPasswordSubmission(c, f.NewPass, "change-new", subject)
+	if err != nil {
+		ginx.NewRender(c).Message(err)
+		return
+	}
+	ginx.NewRender(c).Message(user.ChangePassword(rt.Ctx.WithContext(c.Request.Context()), oldPassword, newPassword))
 }
 
 type tokenForm struct {

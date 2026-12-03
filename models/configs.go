@@ -216,7 +216,7 @@ func ConfigsGet(ctx *ctx.Context, ckey string) (string, error) { //select built-
 	var lst []string
 	query := builtinConfigByKey(DB(ctx).Model(&Configs{}), ckey)
 	if ckey == PasswordPolicyConfigKey {
-		query = query.Where("password_policy_slot = ?", localAuthID)
+		query = query.Where("password_policy_slot = ?", trustedPasswordPolicySlot)
 	}
 	err := query.Order("id").Pluck("cval", &lst).Error
 	if err != nil {
@@ -258,11 +258,20 @@ func ConfigsSetWithUname(origin *ctx.Context, ckey, cval, uName string) error { 
 		}
 		return localAuthTransaction(origin, func(tx *ctx.Context) error {
 			now := time.Now().Unix()
-			slot := localAuthID
-			return DB(tx).Clauses(clause.OnConflict{
-				Columns:   []clause.Column{{Name: "password_policy_slot"}},
-				DoUpdates: clause.AssignmentColumns([]string{"cval", "update_by", "update_at"}),
-			}).Create(&Configs{
+			slot := trustedPasswordPolicySlot
+			var current Configs
+			db := DB(tx)
+			err := db.Where("password_policy_slot = ?", slot).Take(&current).Error
+			if err == nil {
+				current.Cval, current.UpdateBy, current.UpdateAt = cval, uName, now
+				return db.Model(&current).Select("Cval", "UpdateBy", "UpdateAt").Updates(&current).Error
+			}
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			// The singleton is locked and the slot is unique. Use a genuine
+			// create or update so the audit callback classifies it correctly.
+			return db.Create(&Configs{
 				Ckey: ckey, Cval: cval, PasswordPolicySlot: &slot,
 				CreateBy: uName, UpdateBy: uName, CreateAt: now, UpdateAt: now,
 			}).Error
@@ -471,8 +480,15 @@ func (c *Configs) Update(origin *ctx.Context) error {
 }
 
 func (c *Configs) update(ctx *ctx.Context) error {
-	current, err := ConfigGet(ctx, c.Id)
-	if err != nil || current == nil {
+	var current Configs
+	db := DB(ctx)
+	if db.Dialector.Name() != "sqlite" {
+		db = db.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	if err := db.Where("id = ?", c.Id).Take(&current).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
 		return err
 	}
 	key, value, external := c.Ckey, c.Cval, c.External
@@ -497,6 +513,11 @@ func (c *Configs) update(ctx *ctx.Context) error {
 		return errors.New("key is exists")
 	}
 	pending := *c
+	if slot != nil {
+		pending.Ckey = key
+		pending.Cval = value
+		pending.CreateAt, pending.CreateBy = current.CreateAt, current.CreateBy
+	}
 	pending.PasswordPolicySlot = slot
 	if err := DB(ctx).Model(&Configs{}).Where("id = ?", c.Id).Updates(&pending).Error; err != nil {
 		return err

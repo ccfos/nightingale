@@ -56,8 +56,25 @@ CREATE TABLE `configs` (
     `create_at` bigint not null default 0,
     `create_by` varchar(64) not null default '',
     `update_at` bigint not null default 0,
-    `update_by` varchar(64) not null default ''
+    `update_by` varchar(64) not null default '',
+    password_policy_slot integer
 );
+CREATE UNIQUE INDEX uniq_configs_password_policy ON configs (password_policy_slot);
+
+CREATE TABLE IF NOT EXISTS local_auth_states (
+    id integer PRIMARY KEY,
+    envelope_pem text,
+    envelope_ready integer NOT NULL DEFAULT 0,
+    disable_legacy_rsa integer NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS password_policy_archives (
+    id integer PRIMARY KEY,
+    ckey varchar(191) NOT NULL,
+    cval text,
+    archived_at integer NOT NULL
+);
+
 
 CREATE TABLE `role` (
     `id` integer primary key autoincrement,

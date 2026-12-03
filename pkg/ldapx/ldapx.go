@@ -374,6 +374,9 @@ func LdapLogin(ctx *ctx.Context, username, pass string, defaultRoles []string, d
 	}
 
 	if user != nil && user.Id > 0 {
+		if user.IsReportService() {
+			return nil, errors.New("managed report identity cannot sign in through LDAP")
+		}
 		if coverAttributes {
 			var rolesForUpdate []string
 			if coverRoles {

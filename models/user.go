@@ -150,12 +150,25 @@ func (u *User) IsDisabled() bool {
 	return u.Disabled == UserDisabled
 }
 
+const (
+	ReportServiceUsername = "n9e_report_renderer"
+	ReportServiceOwner    = "n9e:report-renderer"
+	RetiredReportOwner    = "n9e:retired-report"
+)
+
+func (u *User) IsReportService() bool {
+	return u.Username == ReportServiceUsername && u.CreateBy == ReportServiceOwner
+}
+
 // UpdateDisabled 只更新禁用状态，不碰角色、团队等其他字段，保证禁用可逆且无损。
 // 显式带上 id 条件：map 形式的 Updates 只从主键推导 where，收到零值 Id 会退化成
 // 全表更新，把所有人一起锁在门外
 func (u *User) UpdateDisabled(ctx *ctx.Context, disabled int, updateBy string) error {
 	if u.Id == 0 {
 		return errors.New("user id is required")
+	}
+	if disabled != UserDisabled && u.Belong == RetiredReportOwner {
+		return errors.New("the retired report identity cannot be enabled")
 	}
 
 	return DB(ctx).Transaction(func(tx *gorm.DB) error {
@@ -197,7 +210,7 @@ func ensureEnabledAdminRemains(tx *gorm.DB, id int64, action string) error {
 	target.RolesLst = strings.Fields(target.Roles)
 
 	// 已被禁用的管理员本来就不算「可用管理员」，删掉它不会让谁失去管理入口
-	if !target.IsAdmin() || target.IsDisabled() {
+	if !target.IsAdmin() || target.IsDisabled() || target.IsReportService() {
 		return nil
 	}
 
@@ -230,7 +243,9 @@ func lockAdminUsers(tx *gorm.DB) error {
 func countEnabledAdminsExcept(tx *gorm.DB, excludeId int64) (int64, error) {
 	var count int64
 	err := tx.Model(&User{}).Where("roles LIKE ?", "%"+AdminRole+"%").
-		Where("disabled = ?", UserEnabled).Where("id <> ?", excludeId).Count(&count).Error
+		Where("disabled = ?", UserEnabled).Where("id <> ?", excludeId).
+		Where("NOT (username = ? AND create_by = ?)", ReportServiceUsername, ReportServiceOwner).
+		Count(&count).Error
 	return count, err
 }
 
@@ -396,6 +411,9 @@ func (u *User) Add(ctx *ctx.Context) error {
 }
 
 func (u *User) Update(ctx *ctx.Context, selectField interface{}, selectFields ...interface{}) error {
+	if u.IsReportService() && u.Belong != ReportServiceOwner {
+		return errors.New("managed report identity cannot be linked to an external provider")
+	}
 	if u.Belong == "" {
 		if err := u.Verify(); err != nil {
 			return err
@@ -410,6 +428,9 @@ func (u *User) UpdateAllFields(ctx *ctx.Context) error {
 }
 
 func (u *User) UpdateAllFieldsWithPassword(origin *ctx.Context, password string) error {
+	if u.IsReportService() {
+		return errors.New("managed report identity does not accept password credentials")
+	}
 	return SaveLocalPassword(origin, u.Username, password, func(tx *ctx.Context, digest string) error {
 		u.Password = digest
 		return u.updateAllFields(tx, "disabled")
@@ -428,6 +449,9 @@ func (u *User) updateAllFields(ctx *ctx.Context, omit ...string) error {
 }
 
 func (u *User) UpdatePassword(ctx *ctx.Context, password, updateBy string) error {
+	if u.IsReportService() {
+		return errors.New("managed report identity does not accept password credentials")
+	}
 	return DB(ctx).Model(u).Updates(map[string]interface{}{
 		"password":  password,
 		"update_at": time.Now().Unix(),
@@ -833,7 +857,7 @@ func PassLogin(ctx *ctx.Context, redis storage.Redis, username, pass string) (*U
 		return nil, fmt.Errorf("Username or password invalid")
 	}
 
-	if user.IsDisabled() {
+	if user.IsDisabled() || user.IsReportService() {
 		return nil, errors.New(ErrUserDisabled)
 	}
 

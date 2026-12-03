@@ -22,6 +22,7 @@ import (
 
 	"github.com/dgrijalva/jwt-go"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pkg/errors"
 	"gorm.io/gorm"
@@ -47,16 +48,10 @@ func (rt *Router) loginPost(c *gin.Context) {
 			return
 		}
 	}
-	authPassWord := f.Password
-	// need decode
-	if rt.HTTP.RSA.OpenRSA {
-		decPassWord, err := secu.DecryptPassword(f.Password, rt.HTTP.RSA.RSAPrivateKey, rt.HTTP.RSA.RSAPassWord, rt.HTTP.RSA.PasswordEnvelope)
-		if err != nil {
-			logx.Errorf(rctx, "RSA Decrypt failed: %v username: %s", err, f.Username)
-			ginx.NewRender(c).Message(err)
-			return
-		}
-		authPassWord = decPassWord
+	authPassWord, transportErr := rt.readPasswordSubmission(c, f.Password, "login", f.Username)
+	if transportErr != nil {
+		// A malformed ciphertext follows the same bad-credential path.
+		authPassWord = uuid.NewString()
 	}
 
 	reqCtx := rt.Ctx.WithContext(rctx)
@@ -75,7 +70,7 @@ func (rt *Router) loginPost(c *gin.Context) {
 			var errLoginInN9e error
 			// to use n9e as the minimum guarantee for login
 			if user, errLoginInN9e = models.PassLogin(reqCtx, rt.Redis, f.Username, authPassWord); errLoginInN9e != nil {
-				ginx.NewRender(c).Message("ldap login failed: %v; n9e login failed: %v", err, errLoginInN9e)
+				ginx.NewRender(c).Message("Username or password invalid")
 				return
 			}
 		} else {
@@ -86,13 +81,12 @@ func (rt *Router) loginPost(c *gin.Context) {
 		ginx.Dangerous(err)
 	}
 
-	if user == nil {
-		// Theoretically impossible
+	if user == nil || transportErr != nil {
 		ginx.NewRender(c).Message("Username or password invalid")
 		return
 	}
 
-	if user.IsDisabled() {
+	if user.IsDisabled() || user.IsReportService() {
 		ginx.NewRender(c).Message(models.ErrUserDisabled)
 		return
 	}
@@ -218,7 +212,7 @@ func (rt *Router) refreshPost(c *gin.Context) {
 		// 账号已被禁用：顺手把这条会话从 redis 里清掉，并让刷新失败。
 		// 不然前端拿到接口 401 会来刷 token、刷成功又整页重载、再 401，
 		// 页面就一直白屏转圈，等不到登录页
-		if u.IsDisabled() {
+		if u.IsDisabled() || u.IsReportService() {
 			rt.deleteAuth(c.Request.Context(), refreshUuid)
 			rt.deleteAuth(c.Request.Context(), strings.Split(refreshUuid, "++")[0])
 			ginx.NewRender(c, http.StatusUnauthorized).Message(models.ErrUserDisabled)
@@ -335,7 +329,7 @@ func (rt *Router) loginCallback(c *gin.Context) {
 	}
 
 	// 与本文件其余失败分支一致：回调统一返回 CallbackOutput + 错误，前端据此提示
-	if user.IsDisabled() {
+	if user.IsDisabled() || user.IsReportService() {
 		ginx.NewRender(c).Data(CallbackOutput{}, errors.New(models.ErrUserDisabled))
 		return
 	}
@@ -432,7 +426,7 @@ func (rt *Router) loginCallbackCas(c *gin.Context) {
 	}
 
 	// 与本文件其余失败分支一致：回调统一返回 CallbackOutput + 错误，前端据此提示
-	if user.IsDisabled() {
+	if user.IsDisabled() || user.IsReportService() {
 		ginx.NewRender(c).Data(CallbackOutput{}, errors.New(models.ErrUserDisabled))
 		return
 	}
@@ -544,7 +538,7 @@ func (rt *Router) loginCallbackDingTalk(c *gin.Context) {
 	}
 
 	// 与本文件其余失败分支一致：回调统一返回 CallbackOutput + 错误，前端据此提示
-	if user.IsDisabled() {
+	if user.IsDisabled() || user.IsReportService() {
 		ginx.NewRender(c).Data(CallbackOutput{}, errors.New(models.ErrUserDisabled))
 		return
 	}
@@ -640,7 +634,7 @@ func (rt *Router) loginCallbackFeiShu(c *gin.Context) {
 	}
 
 	// 与本文件其余失败分支一致：回调统一返回 CallbackOutput + 错误，前端据此提示
-	if user.IsDisabled() {
+	if user.IsDisabled() || user.IsReportService() {
 		ginx.NewRender(c).Data(CallbackOutput{}, errors.New(models.ErrUserDisabled))
 		return
 	}
@@ -707,7 +701,7 @@ func (rt *Router) loginCallbackOAuth(c *gin.Context) {
 	}
 
 	// 与本文件其余失败分支一致：回调统一返回 CallbackOutput + 错误，前端据此提示
-	if user.IsDisabled() {
+	if user.IsDisabled() || user.IsReportService() {
 		ginx.NewRender(c).Data(CallbackOutput{}, errors.New(models.ErrUserDisabled))
 		return
 	}
@@ -913,6 +907,7 @@ type RSAConfigOutput struct {
 	RSAPublicKey              string
 	PasswordEnvelopeVersion   int    `json:",omitempty"`
 	PasswordEnvelopePublicKey string `json:",omitempty"`
+	PasswordChallenge         string `json:",omitempty"`
 }
 
 func (rt *Router) rsaConfigGet(c *gin.Context) {
@@ -924,9 +919,17 @@ func (rt *Router) rsaConfigGet(c *gin.Context) {
 		OpenRSA:      rt.HTTP.RSA.OpenRSA,
 		RSAPublicKey: publicKey,
 	}
-	if out.OpenRSA && rt.HTTP.RSA.PasswordEnvelope != nil {
-		out.PasswordEnvelopeVersion = secu.PasswordEnvelopeVersion
-		out.PasswordEnvelopePublicKey = rt.HTTP.RSA.PasswordEnvelope.PublicKey()
+	purpose, subject := c.Query("purpose"), c.Query("subject")
+	if out.OpenRSA && rt.HTTP.RSA.PasswordEnvelope != nil && validPasswordChallengeScope(purpose, subject) {
+		pool, err := models.GetPasswordTransport(rt.Ctx.WithContext(c.Request.Context()))
+		ginx.Dangerous(err)
+		if pool.EnvelopeReady {
+			challenge, err := rt.signPasswordChallenge(purpose, subject)
+			ginx.Dangerous(err)
+			out.PasswordEnvelopeVersion = secu.PasswordEnvelopeVersion
+			out.PasswordEnvelopePublicKey = rt.HTTP.RSA.PasswordEnvelope.PublicKey()
+			out.PasswordChallenge = challenge
+		}
 	}
 	c.Header("Cache-Control", "no-store")
 	ginx.NewRender(c).Data(out, nil)

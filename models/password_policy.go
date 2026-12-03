@@ -2,7 +2,6 @@ package models
 
 import (
 	"bytes"
-	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
@@ -96,7 +95,7 @@ func validatedPolicySlot(key, value string, external int) (*int, error) {
 	if _, err := parsePasswordPolicy(value); err != nil {
 		return nil, err
 	}
-	slot := localAuthID
+	slot := trustedPasswordPolicySlot
 	return &slot, nil
 }
 
@@ -173,46 +172,12 @@ func SaveLocalPassword(origin *ctx.Context, username, password string, save func
 		if err := policy.validate(username, clear); err != nil {
 			return err
 		}
-		digest, err := CryptoPass(tx, clear)
+		// Validate the decoded characters, but keep the byte representation
+		// used by legacy RSA clients while older servers may still verify it.
+		digest, err := CryptoPass(tx, password)
 		if err != nil {
 			return err
 		}
 		return save(tx, digest)
 	})
-}
-
-// SaveGeneratedLocalPassword provisions a managed account without persisting
-// its cleartext password. Generate and save under the current policy lock.
-func SaveGeneratedLocalPassword(origin *ctx.Context, username string, save func(tx *ctx.Context, digest string) error) (string, error) {
-	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@"
-	var password string
-	err := localAuthTransaction(origin, func(tx *ctx.Context) error {
-		policy, err := GetPasswordPolicy(tx)
-		if err != nil {
-			return err
-		}
-		policy.MinTypes = len(passwordTypes)
-		random := make([]byte, policy.MaxLength)
-		for attempt := 0; attempt < 128; attempt++ {
-			if _, err := rand.Read(random); err != nil {
-				return err
-			}
-			for i, value := range random {
-				random[i] = alphabet[value&63]
-			}
-			password = string(random)
-			if policy.validate(username, password) == nil {
-				digest, err := CryptoPass(tx, password)
-				if err != nil {
-					return err
-				}
-				return save(tx, digest)
-			}
-		}
-		return errors.New("Could not generate a compliant password")
-	})
-	if err != nil {
-		return "", err
-	}
-	return password, nil
 }

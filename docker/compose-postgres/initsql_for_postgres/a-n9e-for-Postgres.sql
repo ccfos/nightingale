@@ -67,9 +67,26 @@ CREATE TABLE configs (
     create_by varchar(64) not null default '',
     update_at bigint not null default 0,
     update_by varchar(64) not null default '',
+    password_policy_slot bigint,
     PRIMARY KEY (id),
     UNIQUE (ckey)
 );
+CREATE UNIQUE INDEX uniq_configs_password_policy ON configs (password_policy_slot);
+
+CREATE TABLE IF NOT EXISTS local_auth_states (
+    id bigint PRIMARY KEY,
+    envelope_pem text,
+    envelope_ready boolean NOT NULL DEFAULT false,
+    disable_legacy_rsa boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE IF NOT EXISTS password_policy_archives (
+    id bigint PRIMARY KEY,
+    ckey varchar(191) NOT NULL,
+    cval text,
+    archived_at bigint NOT NULL
+);
+
 
 CREATE TABLE role (
     id bigserial,

@@ -42,7 +42,7 @@ func (rt *Router) configPutByKey(c *gin.Context) {
 	var f models.Configs
 	ginx.BindJSON(c, &f)
 	username := c.MustGet("username").(string)
-	ginx.NewRender(c).Message(models.ConfigsSetWithUname(rt.Ctx, f.Ckey, f.Cval, username))
+	ginx.NewRender(c).Message(models.ConfigsSetWithUname(rt.Ctx.WithContext(c.Request.Context()), f.Ckey, f.Cval, username))
 }
 
 func (rt *Router) passwordPolicyGet(c *gin.Context) {
@@ -73,7 +73,7 @@ func (rt *Router) embeddedDashboardsPut(c *gin.Context) {
 func (rt *Router) configsDel(c *gin.Context) {
 	var f idsForm
 	ginx.BindJSON(c, &f)
-	ginx.NewRender(c).Message(models.ConfigsDel(rt.Ctx, f.Ids))
+	ginx.NewRender(c).Message(models.ConfigsDel(rt.Ctx.WithContext(c.Request.Context()), f.Ids))
 }
 
 func (rt *Router) configsPut(c *gin.Context) { //for APIForService
@@ -87,7 +87,7 @@ func (rt *Router) configsPut(c *gin.Context) { //for APIForService
 	for i := 0; i < len(arr); i++ {
 		arr[i].UpdateBy = username
 		arr[i].UpdateAt = now
-		ginx.Dangerous(arr[i].Update(rt.Ctx))
+		ginx.Dangerous(arr[i].Update(rt.Ctx.WithContext(c.Request.Context())))
 	}
 
 	ginx.NewRender(c).Message(nil)
@@ -106,7 +106,7 @@ func (rt *Router) configsPost(c *gin.Context) { //for APIForService
 		arr[i].UpdateBy = username
 		arr[i].CreateAt = now
 		arr[i].UpdateAt = now
-		ginx.Dangerous(arr[i].Add(rt.Ctx))
+		ginx.Dangerous(arr[i].Add(rt.Ctx.WithContext(c.Request.Context())))
 	}
 
 	ginx.NewRender(c).Message(nil)

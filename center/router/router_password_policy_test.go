@@ -84,11 +84,26 @@ func TestLocalPasswordPolicyAcceptsFullUnicodePasswordWithRSA(t *testing.T) {
 	require.NoError(t, err)
 	gcm, err := cipher.NewGCM(block)
 	require.NoError(t, err)
-	nonce := make([]byte, gcm.NonceSize())
-	sealed := gcm.Seal(nonce, nonce, []byte(clear), []byte(prefix))
-	envelope := prefix + base64.StdEncoding.EncodeToString(wrappedKey) + "."
-	encrypted := envelope + base64.StdEncoding.EncodeToString(sealed)
+	makeEnvelope := func(purpose, subject string) string {
+		challenge, err := rt.signPasswordChallenge(purpose, subject)
+		require.NoError(t, err)
+		nonce := make([]byte, gcm.NonceSize())
+		_, err = rand.Read(nonce)
+		require.NoError(t, err)
+		sealed := gcm.Seal(nonce, nonce, []byte(clear), []byte(prefix+challenge))
+		return prefix + challenge + "~" + base64.StdEncoding.EncodeToString(wrappedKey) + "." + base64.StdEncoding.EncodeToString(sealed)
+	}
 
+	var rsaConfig RSAConfigOutput
+	require.Empty(t, identityReply(t, identityRequest(t, rt, rt.rsaConfigGet, nil, "0?purpose=login&subject=alice", nil), &rsaConfig))
+	require.Zero(t, rsaConfig.PasswordEnvelopeVersion)
+	require.NoError(t, rt.Ctx.DB.Exec("UPDATE local_auth_states SET envelope_ready = ? WHERE id = 1", true).Error)
+	require.Empty(t, identityReply(t, identityRequest(t, rt, rt.rsaConfigGet, nil, "0?purpose=login&subject=alice", nil), &rsaConfig))
+	require.Equal(t, secu.PasswordEnvelopeVersion, rsaConfig.PasswordEnvelopeVersion)
+	require.NotEqual(t, rsaConfig.RSAPublicKey, rsaConfig.PasswordEnvelopePublicKey)
+	require.NotEmpty(t, rsaConfig.PasswordChallenge)
+
+	encrypted := makeEnvelope("create", "alice")
 	form := userAddForm{Username: "alice", Password: encrypted, Roles: []string{"Viewer"}}
 	w := identityRequest(t, rt, rt.userAddPost, form, "0", &models.User{Username: "operator"})
 	require.Empty(t, identityReply(t, w, nil))
@@ -99,15 +114,13 @@ func TestLocalPasswordPolicyAcceptsFullUnicodePasswordWithRSA(t *testing.T) {
 	require.Equal(t, want, saved.Password)
 
 	login := loginForm{Username: "alice", Password: encrypted}
+	require.Equal(t, "Username or password invalid", identityReply(t, identityRequest(t, rt, rt.loginPost, login, "0", nil), nil))
+	login.Password = makeEnvelope("login", "bob")
+	require.Equal(t, "Username or password invalid", identityReply(t, identityRequest(t, rt, rt.loginPost, login, "0", nil), nil))
+	login.Password = makeEnvelope("login", "alice")
 	require.Empty(t, identityReply(t, identityRequest(t, rt, rt.loginPost, login, "0", nil), nil))
-	sealed[len(sealed)-1] ^= 1
-	login.Password = envelope + base64.StdEncoding.EncodeToString(sealed)
-	require.Contains(t, identityReply(t, identityRequest(t, rt, rt.loginPost, login, "0", nil), nil), "decryption error")
+	require.Equal(t, "Username or password invalid", identityReply(t, identityRequest(t, rt, rt.loginPost, login, "0", nil), nil))
 
-	var rsaConfig RSAConfigOutput
-	require.Empty(t, identityReply(t, identityRequest(t, rt, rt.rsaConfigGet, nil, "0", nil), &rsaConfig))
-	require.Equal(t, secu.PasswordEnvelopeVersion, rsaConfig.PasswordEnvelopeVersion)
-	require.NotEqual(t, rsaConfig.RSAPublicKey, rsaConfig.PasswordEnvelopePublicKey)
 }
 
 func TestPasswordPolicyRoutesAllowRepairOfInvalidStoredPolicy(t *testing.T) {

@@ -19,9 +19,19 @@ const PasswordEnvelopeVersion = 2
 
 var errPasswordDecrypt = errors.New("Password decryption error")
 
+func PasswordEnvelopeChallenge(value string) (string, bool) {
+	envelope, wrapped := strings.CutPrefix(value, passwordEnvelope)
+	if !wrapped {
+		return "", false
+	}
+	challenge, _, _ := strings.Cut(envelope, "~")
+	return challenge, true
+}
+
 type PasswordEnvelopeKey struct {
-	privateKey *rsa.PrivateKey
-	publicKey  string
+	privateKey   *rsa.PrivateKey
+	publicKey    string
+	challengeKey [sha256.Size]byte
 }
 
 func ParsePasswordEnvelopeKey(privatePEM []byte) (*PasswordEnvelopeKey, error) {
@@ -34,13 +44,18 @@ func ParsePasswordEnvelopeKey(privatePEM []byte) (*PasswordEnvelopeKey, error) {
 		return nil, err
 	}
 	return &PasswordEnvelopeKey{
-		privateKey: key,
-		publicKey:  base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: public})),
+		privateKey:   key,
+		publicKey:    base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: public})),
+		challengeKey: sha256.Sum256(append([]byte("n9e-password-challenge:"), x509.MarshalPKCS1PrivateKey(key)...)),
 	}, nil
 }
 
 func (key *PasswordEnvelopeKey) PublicKey() string {
 	return key.publicKey
+}
+
+func (key *PasswordEnvelopeKey) ChallengeKey() []byte {
+	return key.challengeKey[:]
 }
 
 func DecryptPassword(value string, privateKeyPEM []byte, passphrase string, envelopeKey *PasswordEnvelopeKey) (string, error) {
@@ -52,8 +67,9 @@ func DecryptPassword(value string, privateKeyPEM []byte, passphrase string, enve
 		return Decrypt(value, privateKeyPEM, passphrase)
 	}
 
-	wrappedKey, encrypted, ok := strings.Cut(envelope, ".")
-	if !ok || len(envelope) > 8192 || envelopeKey == nil {
+	challenge, payload, separated := strings.Cut(envelope, "~")
+	wrappedKey, encrypted, ok := strings.Cut(payload, ".")
+	if !separated || challenge == "" || !ok || len(envelope) > 8192 || envelopeKey == nil {
 		return "", errPasswordDecrypt
 	}
 	key, err := base64.StdEncoding.DecodeString(wrappedKey)
@@ -74,7 +90,7 @@ func DecryptPassword(value string, privateKeyPEM []byte, passphrase string, enve
 		return "", errPasswordDecrypt
 	}
 	nonce, ciphertext := data[:aead.NonceSize()], data[aead.NonceSize():]
-	clear, err := aead.Open(nil, nonce, ciphertext, []byte(passwordEnvelope))
+	clear, err := aead.Open(nil, nonce, ciphertext, []byte(passwordEnvelope+challenge))
 	if err != nil || !utf8.Valid(clear) {
 		return "", errPasswordDecrypt
 	}

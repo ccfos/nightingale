@@ -1,8 +1,10 @@
 package models
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/ccfos/nightingale/v6/pkg/ctx"
 	"github.com/ccfos/nightingale/v6/pkg/secu"
@@ -13,22 +15,54 @@ import (
 
 const localAuthID = 1
 
+// Preview builds used slot 1 for both protected writes and imported legacy rows.
+// Only this slot certifies that the current protected write path was used.
+const trustedPasswordPolicySlot = 2
+
+var (
+	localAuthWaiters = make(chan struct{}, 32)
+	localAuthGate    = make(chan struct{}, 1)
+)
+
 // This singleton is also the transaction lock shared by policy and credential
 // writers. Its private key is outside the generic configs API.
 type localAuthState struct {
 	ID          int    `gorm:"primaryKey;autoIncrement:false"`
 	EnvelopePEM string `gorm:"type:text"`
+	PasswordTransport
+}
+
+// PasswordTransport is activated by the operator after the entire pool is upgraded.
+type PasswordTransport struct {
+	EnvelopeReady    bool `gorm:"not null;default:false"`
+	DisableLegacyRSA bool `gorm:"not null;default:false"`
+}
+
+type passwordPolicyArchive struct {
+	ID         int64   `gorm:"primaryKey;autoIncrement:false"`
+	Ckey       string  `gorm:"type:varchar(191);not null"`
+	Cval       *string `gorm:"type:text"`
+	ArchivedAt int64
 }
 
 func InitLocalAuth(c *ctx.Context) error {
 	db := DB(c)
-	if !db.Migrator().HasTable(&localAuthState{}) {
-		schema := db
-		if db.Dialector.Name() == "mysql" {
-			schema = db.Set("gorm:table_options", "ENGINE=InnoDB")
+	schema := db
+	if db.Dialector.Name() == "mysql" {
+		schema = db.Set("gorm:table_options", "ENGINE=InnoDB")
+	}
+	for _, table := range []interface{}{&localAuthState{}, &passwordPolicyArchive{}} {
+		if !db.Migrator().HasTable(table) {
+			if err := schema.Migrator().CreateTable(table); err != nil && !db.Migrator().HasTable(table) {
+				return err
+			}
 		}
-		if err := schema.Migrator().CreateTable(&localAuthState{}); err != nil && !db.Migrator().HasTable(&localAuthState{}) {
-			return err
+	}
+	for _, field := range []string{"EnvelopeReady", "DisableLegacyRSA"} {
+		if !db.Migrator().HasColumn(&localAuthState{}, field) {
+			if err := db.Migrator().AddColumn(&localAuthState{}, field); err != nil && !db.Migrator().HasColumn(&localAuthState{}, field) {
+				return err
+			}
 		}
 	}
 	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&localAuthState{ID: localAuthID}).Error; err != nil {
@@ -47,39 +81,65 @@ func InitLocalAuth(c *ctx.Context) error {
 		}
 	}
 
-	return localAuthTransaction(c, func(tx *ctx.Context) error {
+	return withLocalAuthTransaction(c, 30*time.Second, func(tx *ctx.Context) error {
 		var rows []Configs
 		db := DB(tx)
-		if err := builtinConfigByKey(db.Model(&Configs{}), PasswordPolicyConfigKey).
-			Order("CASE WHEN password_policy_slot IS NULL THEN 1 ELSE 0 END, id").
-			Find(&rows).Error; err != nil {
+		query := builtinConfigByKey(db.Model(&Configs{}), PasswordPolicyConfigKey)
+		if db.Dialector.Name() != "sqlite" {
+			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if err := query.Find(&rows).Error; err != nil {
 			return err
 		}
 
-		var keep int64
 		for _, row := range rows {
-			if keep == 0 {
+			if row.PasswordPolicySlot != nil && *row.PasswordPolicySlot == trustedPasswordPolicySlot {
 				if _, err := parsePasswordPolicy(row.Cval); err == nil {
-					keep = row.Id
 					continue
 				}
 			}
-			// Keep the original value available to operators inspecting legacy data.
-			key := fmt.Sprintf("legacy_password_policy_%d", row.Id)
-			if err := db.Model(&Configs{}).Where("id = ?", row.Id).
-				UpdateColumns(map[string]interface{}{"ckey": key, "password_policy_slot": nil}).Error; err != nil {
+			// Unslotted data predates protected writes, even if it parses as a policy.
+			if err := db.Exec(`INSERT INTO password_policy_archives (id, ckey, cval, archived_at)
+				SELECT id, ckey, cval, ? FROM configs WHERE id = ?`, time.Now().Unix(), row.Id).Error; err != nil {
+				return fmt.Errorf("archive password policy config %d: %w", row.Id, err)
+			}
+			if err := db.Delete(&Configs{}, row.Id).Error; err != nil {
 				return err
 			}
 		}
-		if keep == 0 {
-			return nil // No explicit policy. The built-in defaults apply.
-		}
-		return db.Model(&Configs{}).Where("id = ?", keep).UpdateColumn("password_policy_slot", localAuthID).Error
+		return nil
 	})
 }
 
 func localAuthTransaction(c *ctx.Context, run func(*ctx.Context) error) error {
-	return DB(c).Transaction(func(tx *gorm.DB) error {
+	return withLocalAuthTransaction(c, 5*time.Second, run)
+}
+
+// WithLocalAuthTransaction serializes writes to managed local identities.
+func WithLocalAuthTransaction(c *ctx.Context, run func(*ctx.Context) error) error {
+	return localAuthTransaction(c, run)
+}
+
+func withLocalAuthTransaction(c *ctx.Context, limit time.Duration, run func(*ctx.Context) error) error {
+	parent := c.Ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	request, cancel := context.WithTimeout(parent, limit)
+	defer cancel()
+	select {
+	case localAuthWaiters <- struct{}{}:
+		defer func() { <-localAuthWaiters }()
+	default:
+		return errors.New("Local authentication is busy. Try again shortly.")
+	}
+	select {
+	case localAuthGate <- struct{}{}:
+		defer func() { <-localAuthGate }()
+	case <-request.Done():
+		return request.Err()
+	}
+	return DB(c).WithContext(request).Transaction(func(tx *gorm.DB) error {
 		// A write locks this row on server databases and acquires the write
 		// transaction before any read on SQLite.
 		if err := tx.Model(&localAuthState{}).Where("id = ?", localAuthID).
@@ -88,8 +148,16 @@ func localAuthTransaction(c *ctx.Context, run func(*ctx.Context) error) error {
 		}
 		next := *c
 		next.DB = tx
+		next.Ctx = request
 		return run(&next)
 	})
+}
+
+func GetPasswordTransport(c *ctx.Context) (PasswordTransport, error) {
+	var state localAuthState
+	err := DB(c).WithContext(c.Ctx).Select("envelope_ready", "disable_legacy_rsa").
+		First(&state, localAuthID).Error
+	return state.PasswordTransport, err
 }
 
 func LoadPasswordEnvelopeKey(c *ctx.Context) (*secu.PasswordEnvelopeKey, error) {
