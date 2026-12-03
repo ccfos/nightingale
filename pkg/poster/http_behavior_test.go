@@ -200,3 +200,24 @@ func TestDrainAndReadErrBody_BoundsSnippetAndDrainsRemainder(t *testing.T) {
 	require.Len(t, body, errBodyReadLimit)
 	require.Zero(t, reader.Len())
 }
+
+func TestGetByUrl_ReusesConnectionAfterLargeHTTPError(t *testing.T) {
+	isolateRequestMetrics(t)
+	connections := make(chan string, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		connections <- r.RemoteAddr
+		if r.URL.Path == "/failure" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			fmt.Fprint(w, strings.Repeat("x", errBodyReadLimit+123))
+			return
+		}
+		fmt.Fprint(w, `{"dat":7}`)
+	}))
+	t.Cleanup(server.Close)
+	_, err := GetByUrl[int](server.URL+"/failure", conf.CenterApi{})
+	require.ErrorContains(t, err, "unexpected status code: 503")
+	value, err := GetByUrl[int](server.URL+"/success", conf.CenterApi{})
+	require.NoError(t, err)
+	require.Equal(t, 7, value)
+	require.Equal(t, <-connections, <-connections, "error body must be drained to reuse the TCP connection")
+}
