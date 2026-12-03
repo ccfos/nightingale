@@ -28,6 +28,8 @@ KeyFile = ""
 PrintAccessLog = false
 # whether enable pprof
 PProf = true
+# Set to true to return 404 for /ping, /pid, /ppid, /addr, and /api/n9e/version.
+DisableDiagnosticEndpoints = false
 # expose prometheus /metrics?
 ExposeMetrics = true
 # http graceful shutdown timeout, unit: s

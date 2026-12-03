@@ -10,6 +10,45 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func TestDiagnosticEndpoints(t *testing.T) {
+	const config = "[HTTP]\nExposeMetrics = true\n"
+	tests := []struct {
+		name string
+		toml string
+		want int
+	}{
+		{name: "enabled by default", toml: config, want: http.StatusOK},
+		{name: "disabled", toml: config + "DisableDiagnosticEndpoints = true\n", want: http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var cfg struct{ HTTP Config }
+			if _, err := toml.Decode(tt.toml, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			router := GinEngine(gin.TestMode, cfg.HTTP, func() map[string]struct{} { return nil }, func() bool { return false })
+			router.NoRoute(func(c *gin.Context) {
+				c.String(http.StatusOK, "frontend")
+			})
+
+			for _, path := range []string{"/ping", "/pid", "/ppid", "/addr", "/api/n9e/version", "/metrics"} {
+				want := tt.want
+				if path == "/metrics" {
+					want = http.StatusOK
+				}
+				res := httptest.NewRecorder()
+				router.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
+				if res.Code != want {
+					t.Errorf("GET %s status = %d, want %d", path, res.Code, want)
+				}
+				if res.Body.String() == "frontend" {
+					t.Errorf("GET %s fell through to the frontend", path)
+				}
+			}
+		})
+	}
+}
+
 func TestMetricsBasicAuth(t *testing.T) {
 	const expose = "[HTTP]\nExposeMetrics = true\n"
 	const auth = "[HTTP.MetricsBasicAuth]\nprometheus = 'scrape-password'\n"
