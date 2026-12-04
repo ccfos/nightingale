@@ -129,8 +129,7 @@ func TestPromOption_EqualDetectsConnectionChanges(t *testing.T) {
 		change func(*PromOption)
 	}{
 		{name: "read address", change: func(p *PromOption) { p.Url = "changed" }},
-		{name: "use custom reader", change: func(p *PromOption) { p.UseCustomReader = true }},
-		{name: "reader custom key", change: func(p *PromOption) { p.ReaderCustomKey = "changed" }},
+		{name: "use custom reader", change: func(p *PromOption) { p.ReaderCustom = &ReaderClientCustomization{} }},
 		{name: "write address", change: func(p *PromOption) { p.WriteAddr = "changed" }},
 		{name: "username", change: func(p *PromOption) { p.BasicAuthUser = "changed" }},
 		{name: "password", change: func(p *PromOption) { p.BasicAuthPass = "changed" }},
@@ -157,6 +156,19 @@ func TestPromOption_EqualDetectsConnectionChanges(t *testing.T) {
 			require.True(t, base.Equal(base))
 		})
 	}
+
+	customBase := PromOption{
+		Url:          "http://127.0.0.1:19090",
+		ReaderCustom: &ReaderClientCustomization{CacheKey: "edge:1:c1"},
+	}
+	require.True(t, customBase.Equal(PromOption{
+		Url:          "http://127.0.0.1:19090",
+		ReaderCustom: &ReaderClientCustomization{CacheKey: "edge:1:c1"},
+	}))
+	require.False(t, customBase.Equal(PromOption{
+		Url:          "http://127.0.0.1:19090",
+		ReaderCustom: &ReaderClientCustomization{CacheKey: "edge:1:c2"},
+	}))
 }
 
 func TestPromOptions_SetGetAndDelete(t *testing.T) {
@@ -307,7 +319,7 @@ func TestPromClientMap_CenterReaderClientHook(t *testing.T) {
 	require.Equal(t, "cluster-a", lastRoundTripCluster)
 	require.Equal(t, 0, directCalls)
 
-	// Changing cluster_name refreshes reader client via ReaderCustomKey.
+	// Changing cluster_name refreshes reader client via ReaderCustom.CacheKey.
 	ds.ClusterName = "cluster-b"
 	require.NoError(t, ds.Update(n9ectx.NewContext(context.Background(), db, true), "cluster_name"))
 	pc.loadFromDatabase()
@@ -402,4 +414,61 @@ func TestPromClientMap_CenterReaderClientHookZeroCacheKeyTransitions(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, 2, directCalls)
 	require.Equal(t, 1, customCalls)
+}
+
+func TestPromClientMap_CenterReaderClientHookReusedStructMutatedInPlace(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, db.AutoMigrate(&models.Datasource{}))
+
+	ds := models.Datasource{
+		Name:        "reused-hook-prom",
+		PluginType:  models.PROMETHEUS,
+		Category:    "timeseries",
+		ClusterName: "cluster-a",
+		HTTPJson:    models.HTTP{Url: "http://127.0.0.1:19090"},
+	}
+	require.NoError(t, ds.Add(n9ectx.NewContext(context.Background(), db, true)))
+
+	pc := &PromClientMap{
+		ctx:           n9ectx.NewContext(context.Background(), db, true),
+		ReaderClients: map[int64]promkit.API{},
+		WriterClients: map[int64]promkit.WriterType{},
+	}
+	origPromOptions := PromOptions
+	PromOptions = &PromOptionsStruct{Data: make(map[int64]PromOption)}
+	t.Cleanup(func() { PromOptions = origPromOptions })
+
+	origHook := CenterReaderClientHook
+	t.Cleanup(func() { CenterReaderClientHook = origHook })
+
+	var lastCluster string
+	shared := &ReaderClientCustomization{Address: "http://custom-prom.invalid"}
+	CenterReaderClientHook = func(d *models.Datasource, po PromOption) (*ReaderClientCustomization, bool) {
+		cluster := d.ClusterName
+		shared.CacheKey = cluster
+		shared.RoundTripper = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			lastCluster = cluster
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Content-Type", "application/json")
+			_, _ = rec.WriteString(`{"status":"success","data":{"resultType":"vector","result":[]}}`)
+			return rec.Result(), nil
+		})
+		return shared, true
+	}
+
+	pc.loadFromDatabase()
+	_, _, err = pc.GetCli(ds.Id).Query(context.Background(), "up", time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "cluster-a", lastCluster)
+
+	ds.ClusterName = "cluster-b"
+	require.NoError(t, ds.Update(n9ectx.NewContext(context.Background(), db, true), "cluster_name"))
+	pc.loadFromDatabase()
+	_, _, err = pc.GetCli(ds.Id).Query(context.Background(), "up", time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "cluster-b", lastCluster)
 }

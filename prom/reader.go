@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -139,19 +140,18 @@ func (pc *PromClientMap) loadFromDatabase() {
 			po.Url = internalAddr
 		}
 
-		var readerCustom *ReaderClientCustomization
 		if pc.ctx != nil && pc.ctx.IsCenter && CenterReaderClientHook != nil {
 			if custom, ok := CenterReaderClientHook(ds, po); ok && custom != nil {
-				readerCustom = custom
-				po.UseCustomReader = true
-				po.ReaderCustomKey = custom.CacheKey
+				copied := *custom
+				copied.Headers = slices.Clone(custom.Headers)
+				po.ReaderCustom = &copied
 			}
 		}
 
 		newCluster[dsId] = struct{}{}
 		if pc.IsNil(dsId) {
 			// first time
-			if err = pc.setClientFromPromOptionWithReader(dsId, po, readerCustom); err != nil {
+			if err = pc.setClientFromPromOption(dsId, po); err != nil {
 				logger.Errorf("failed to setClientFromPromOption po:%+v err:%v", po, err)
 				continue
 			}
@@ -163,7 +163,7 @@ func (pc *PromClientMap) loadFromDatabase() {
 
 		localPo, has := PromOptions.Get(dsId)
 		if !has || !localPo.Equal(po) {
-			if err = pc.setClientFromPromOptionWithReader(dsId, po, readerCustom); err != nil {
+			if err = pc.setClientFromPromOption(dsId, po); err != nil {
 				logger.Errorf("failed to setClientFromPromOption: %v", err)
 				continue
 			}
@@ -227,16 +227,12 @@ func newPromTransport(po PromOption, tlsConfig *tls.Config) *http.Transport {
 }
 
 func (pc *PromClientMap) setClientFromPromOption(datasourceId int64, po PromOption) error {
-	return pc.setClientFromPromOptionWithReader(datasourceId, po, nil)
-}
-
-func (pc *PromClientMap) setClientFromPromOptionWithReader(datasourceId int64, po PromOption, custom *ReaderClientCustomization) error {
 	if datasourceId < 0 {
 		return fmt.Errorf("argument clusterName is blank")
 	}
 
 	var reader prom.API
-	if custom != nil {
+	if custom := po.ReaderCustom; custom != nil {
 		if strings.TrimSpace(custom.Address) == "" {
 			return fmt.Errorf("custom prometheus reader address is blank")
 		}

@@ -544,3 +544,136 @@ func TestDorisLogBatchConcurrentWriteFailureNoRace(t *testing.T) {
 			len(firstFlush), firstFlush[max(0, len(firstFlush)-64):])
 	}
 }
+
+type sliceReuseStubDS struct {
+	datasource.Datasource
+	streamDS    dorisStreamDatasource
+	queryCalls  atomic.Int32
+	streamCalls atomic.Int32
+}
+
+func (s *sliceReuseStubDS) NewConn(ctx context.Context, database string) (*sql.DB, error) {
+	return s.streamDS.NewConn(ctx, database)
+}
+
+func (s *sliceReuseStubDS) QueryLog(ctx context.Context, q interface{}) ([]interface{}, int64, error) {
+	s.queryCalls.Add(1)
+	return []interface{}{map[string]any{"msg": "non-stream"}}, 1, nil
+}
+
+func (s *sliceReuseStubDS) QueryLogStream(ctx context.Context, query interface{}, limit int64, consume func(map[string]any) error) (int64, error) {
+	s.streamCalls.Add(1)
+	return s.streamDS.QueryLogStream(ctx, query, limit, consume)
+}
+
+func TestStreamLogQueryBatchReusingQueriesSlice(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	dorisClient := batchStreamClient(t, 889910, &batchStreamDB{})
+	stub := &sliceReuseStubDS{streamDS: dorisClient}
+
+	queries := []Query{
+		{
+			Ref:    "A",
+			Did:    889910,
+			DsCate: "es",
+			Query:  map[string]any{"sql": "SELECT 1 LIMIT 1"},
+		},
+	}
+
+	run := func() string {
+		rec := httptest.NewRecorder()
+		engine := gin.New()
+		engine.Use(aop.Recovery())
+		engine.POST("/", func(c *gin.Context) {
+			StreamLogQueryBatch(c, queries, LogQueryBatchStreamOptions{
+				Concurrent: true,
+				Prepare:    func(int) (datasource.Datasource, error) { return stub, nil },
+			})
+		})
+		engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("unexpected status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+
+	firstBody := run()
+	if stub.queryCalls.Load() != 1 || stub.streamCalls.Load() != 0 {
+		t.Fatalf("first call expected QueryLog=1 QueryLogStream=0, got %d/%d body=%s",
+			stub.queryCalls.Load(), stub.streamCalls.Load(), firstBody)
+	}
+
+	// Mutate caller slice from non-doris to doris.logging and reuse the same slice.
+	queries[0].DsCate = " doris.logging "
+	secondBody := run()
+	if stub.queryCalls.Load() != 1 || stub.streamCalls.Load() != 1 {
+		t.Fatalf("second call expected QueryLog=1 QueryLogStream=1, got %d/%d body=%s",
+			stub.queryCalls.Load(), stub.streamCalls.Load(), secondBody)
+	}
+	if queries[0].DsCate != " doris.logging " {
+		t.Fatalf("expected raw DsCate preserved on caller slice, got %q", queries[0].DsCate)
+	}
+}
+
+func TestStreamLogQueryBatchConcurrentSliceReuseNoRace(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	dorisClient := batchStreamClient(t, 889911, &batchStreamDB{})
+	queries := []Query{
+		{Ref: "A", Did: 889911, DsCate: " doris.logging ", Query: map[string]any{"sql": "SELECT 1 LIMIT 1"}},
+		{Ref: "B", Did: 889912, DsCate: "es", Query: map[string]any{"sql": "SELECT 2"}},
+	}
+
+	for _, concurrent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("concurrent=%v", concurrent), func(t *testing.T) {
+			var wg sync.WaitGroup
+			errs := make(chan string, 12)
+			for g := 0; g < 12; g++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					stub := &sliceReuseStubDS{streamDS: dorisClient}
+					rec := httptest.NewRecorder()
+					engine := gin.New()
+					engine.Use(aop.Recovery())
+					engine.POST("/", func(c *gin.Context) {
+						StreamLogQueryBatch(c, queries, LogQueryBatchStreamOptions{
+							Concurrent: concurrent,
+							Prepare:    func(int) (datasource.Datasource, error) { return stub, nil },
+						})
+					})
+					engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+					if rec.Code != http.StatusOK || stub.streamCalls.Load() != 1 || stub.queryCalls.Load() != 1 {
+						errs <- fmt.Sprintf("status=%d stream=%d query=%d body=%s",
+							rec.Code, stub.streamCalls.Load(), stub.queryCalls.Load(), rec.Body.String())
+					}
+				}()
+			}
+			wg.Wait()
+			close(errs)
+			for errMsg := range errs {
+				t.Fatal(errMsg)
+			}
+		})
+	}
+}
+
+func TestStreamLogQueryBatchLookupCatesLengthMismatch(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	queries := []Query{
+		{Ref: "A", Did: 889913, DsCate: "doris", Query: map[string]any{"sql": "SELECT 1"}},
+		{Ref: "B", Did: 889914, DsCate: "es", Query: map[string]any{"sql": "SELECT 2"}},
+	}
+	rec := httptest.NewRecorder()
+	engine := gin.New()
+	engine.Use(aop.Recovery())
+	engine.POST("/", func(c *gin.Context) {
+		StreamLogQueryBatch(c, queries, LogQueryBatchStreamOptions{
+			LookupCates: []string{"doris"},
+			Prepare:     func(int) (datasource.Datasource, error) { return nil, fmt.Errorf("should not run") },
+		})
+	})
+	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+	if !strings.Contains(rec.Body.String(), "lookup category count does not match query count") {
+		t.Fatalf("expected mismatch error in body, got %s", rec.Body.String())
+	}
+}

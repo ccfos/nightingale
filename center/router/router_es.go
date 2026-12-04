@@ -1,8 +1,6 @@
 package router
 
 import (
-	"strings"
-
 	"github.com/ccfos/nightingale/v6/datasource"
 	"github.com/ccfos/nightingale/v6/datasource/es"
 	"github.com/ccfos/nightingale/v6/datasource/opensearch"
@@ -35,12 +33,8 @@ type datasourceUnwrapper interface {
 
 const maxDatasourceUnwrapDepth = 8
 
-func normalizeESLookupCate(cate string) string {
-	return strings.TrimSuffix(strings.TrimSpace(cate), ".logging")
-}
-
 func lookupESDatasource(c *gin.Context, cate string, dsID int64) datasource.Datasource {
-	lookupCate := normalizeESLookupCate(cate)
+	lookupCate := stripLoggingCateSuffix(cate)
 	if lookupCate != es.ESType {
 		logx.Warningf(c.Request.Context(), "invalid es cate:%q cluster:%d", cate, dsID)
 		ginx.Bomb(200, "cluster not exists")

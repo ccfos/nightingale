@@ -18,9 +18,13 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
+func stripLoggingCateSuffix(cate string) string {
+	return strings.TrimSuffix(strings.TrimSpace(cate), ".logging")
+}
+
 // NormalizeLogQueryCate resolves Doris aliases to the datasource cache key.
 func NormalizeLogQueryCate(cate string) string {
-	if strings.TrimSuffix(strings.TrimSpace(cate), ".logging") == doris.DorisType {
+	if stripLoggingCateSuffix(cate) == doris.DorisType {
 		return doris.DorisType
 	}
 	return cate
