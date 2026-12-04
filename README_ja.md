@@ -27,9 +27,9 @@
   <a href="#コミュニティ">コミュニティ</a>
 </p>
 
-[English](README.md) | [中文](README_zh.md) | [日本語](README_ja.md)
+[English](README.md) | [中文](README_zh.md) | [日本語](README_ja.md) | [Русский](README_ru.md)
 
-Nightingale は、アラートルール、イベント処理、通知のルーティングを 1 か所にまとめます。Prometheus、VictoriaMetrics、Elasticsearch、Loki、ClickHouse など、すでに運用しているデータソースを接続し、Slack、PagerDuty、チームが使っている既存のツールにアラートを届けます。
+Nightingale は、アラートルール、イベント処理、通知のルーティングを 1 か所にまとめます。Prometheus、VictoriaMetrics、Elasticsearch、Loki、ClickHouse など、すでに運用しているデータソースを接続し、Slack、PagerDuty、[Flashduty](https://flashduty.com)、チームが使っている既存のツールにアラートを届けます。
 
 **セルフホスト · Apache-2.0 · AI エージェント内蔵 · MCP サーバー**
 
@@ -80,7 +80,7 @@ Nightingale は、データソースにクエリを実行し、アラートの�
 | 再利用できるインテグレーション | 同梱のコレクター設定、アラートルール、ダッシュボードから始められます。有効にする前に、お使いの環境に合わせてクエリとしきい値を確認してください。 |
 | 分散評価 | ルールを複数のアラートエンジンに分散し、`n9e-edge` を使ってリモートのデータソースの近くでアラートを評価します。 |
 
-通知のインテグレーションには **Slack、PagerDuty、Discord、Email、Telegram、Mattermost、Jira、Jira Service Management** があり、独自の送信先には HTTP の Webhook とスクリプトを使えます。設定の詳細は、[ネイティブ通知チャネルのリファレンス](doc/api/notify-channel-native.md)をご覧ください。
+通知のインテグレーションには **Slack、PagerDuty、Flashduty、Discord、Email、Telegram、Mattermost、Jira、Jira Service Management** があり、独自の送信先には HTTP の Webhook とスクリプトを使えます。設定の詳細は、[ネイティブ通知チャネルのリファレンス](doc/api/notify-channel-native.md)をご覧ください。
 
 自動での対応には、[ibex](https://github.com/flashcatcloud/ibex) を接続すると、アラートの発火時にあらかじめ定義した修復スクリプトを実行できます。
 
@@ -186,7 +186,7 @@ cp mcp.json ~/.cursor/plugins/local/nightingale/
 
 **Nightingale はオンコールのスケジュールとエスカレーションを提供していますか？**
 
-スケジュール、エスカレーションポリシー、インシデント対応には、PagerDuty などのオンコールのプラットフォームを接続してください。Nightingale は、ルールの評価、イベントの処理、通知のルーティングを担当します。
+スケジュール、エスカレーションポリシー、インシデント対応には、PagerDuty や [Flashduty](https://flashduty.com) などのオンコールのプラットフォームを接続してください。Nightingale は、ルールの評価、イベントの処理、通知のルーティングを担当します。
 
 ## コミュニティ
 

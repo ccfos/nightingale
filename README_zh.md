@@ -31,7 +31,7 @@
 
 <img referrerpolicy="no-referrer-when-downgrade" src="https://play.n9e.io/stats/p/qD3jn0con" alt="" />
 
-[English](./README.md) | [中文](./README_zh.md) | [日本語](./README_ja.md)
+[English](./README.md) | [中文](./README_zh.md) | [日本語](./README_ja.md) | [Русский](./README_ru.md)
 
 ## 夜莺是什么
 
