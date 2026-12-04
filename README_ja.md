@@ -29,7 +29,7 @@
 
 [English](README.md) | [中文](README_zh.md) | [日本語](README_ja.md) | [Русский](README_ru.md)
 
-Nightingale は、アラートルール、イベント処理、通知のルーティングを 1 か所にまとめます。Prometheus、VictoriaMetrics、Elasticsearch、Loki、ClickHouse など、すでに運用しているデータソースを接続し、Slack、PagerDuty、[Flashduty](https://flashduty.com)、チームが使っている既存のツールにアラートを届けます。
+Nightingale は、アラートルール、イベント処理、通知のルーティングを 1 か所にまとめます。Prometheus、VictoriaMetrics、Elasticsearch、Loki、ClickHouse など、すでに運用しているデータソースを接続し、Slack、PagerDuty、Flashduty、チームが使っている既存のツールにアラートを届けます。
 
 **セルフホスト · Apache-2.0 · AI エージェント内蔵 · MCP サーバー**
 
@@ -186,7 +186,7 @@ cp mcp.json ~/.cursor/plugins/local/nightingale/
 
 **Nightingale はオンコールのスケジュールとエスカレーションを提供していますか？**
 
-スケジュール、エスカレーションポリシー、インシデント対応には、PagerDuty や [Flashduty](https://flashduty.com) などのオンコールのプラットフォームを接続してください。Nightingale は、ルールの評価、イベントの処理、通知のルーティングを担当します。
+スケジュール、エスカレーションポリシー、インシデント対応には、PagerDuty や Flashduty On-call を接続できます。Flashduty には Nightingale の組み込み通知チャネルから[テストアラートを送信できます（英語）](https://n9e.io/docs/notifications/flashduty?from=nightingale-readme)。
 
 ## コミュニティ
 

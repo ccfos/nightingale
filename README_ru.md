@@ -29,7 +29,7 @@
 
 [English](README.md) | [中文](README_zh.md) | [日本語](README_ja.md) | [Русский](README_ru.md)
 
-Nightingale объединяет правила алертинга, обработку событий и маршрутизацию уведомлений в одном месте. Подключите Prometheus, VictoriaMetrics, Elasticsearch, Loki, ClickHouse и другие источники данных, которые у вас уже работают, и доставляйте алерты в Slack, PagerDuty, [Flashduty](https://flashduty.com) и другие инструменты, которыми пользуется ваша команда.
+Nightingale объединяет правила алертинга, обработку событий и маршрутизацию уведомлений в одном месте. Подключите Prometheus, VictoriaMetrics, Elasticsearch, Loki, ClickHouse и другие источники данных, которые у вас уже работают, и доставляйте алерты в Slack, PagerDuty, Flashduty и другие инструменты, которыми пользуется ваша команда.
 
 **Self-hosted · Apache-2.0 · Встроенный ИИ-агент · MCP-сервер**
 
@@ -186,7 +186,7 @@ cp mcp.json ~/.cursor/plugins/local/nightingale/
 
 **Есть ли в Nightingale расписания дежурств и эскалации?**
 
-Для расписаний, политик эскалации и реагирования на инциденты подключите on-call-платформу, например PagerDuty или [Flashduty](https://flashduty.com). Nightingale отвечает за вычисление правил, обработку событий и маршрутизацию уведомлений.
+Для расписаний дежурств, эскалации и реагирования на инциденты можно подключить PagerDuty или Flashduty On-call. В Nightingale есть встроенный канал Flashduty, через который можно [отправить тестовое оповещение (инструкция на английском)](https://n9e.io/docs/notifications/flashduty?from=nightingale-readme).
 
 ## Сообщество
 

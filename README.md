@@ -29,7 +29,7 @@
 
 [English](README.md) | [中文](README_zh.md) | [日本語](README_ja.md) | [Русский](README_ru.md)
 
-Nightingale brings alert rules, event processing, and notification routing into one place. Connect Prometheus, VictoriaMetrics, Elasticsearch, Loki, ClickHouse, and other data sources you already run, then deliver alerts to Slack, PagerDuty, [Flashduty](https://flashduty.com), and your team's existing tools.
+Nightingale brings alert rules, event processing, and notification routing into one place. Connect Prometheus, VictoriaMetrics, Elasticsearch, Loki, ClickHouse, and other data sources you already run, then deliver alerts to Slack, PagerDuty, Flashduty, and your team's existing tools.
 
 **Self-hosted · Apache-2.0 · Built-in AI agent · MCP server**
 
@@ -66,6 +66,8 @@ The Compose stack uses example credentials and exposes service ports for local e
 Nightingale queries your data sources, evaluates alert conditions, processes events, and routes notifications. Your existing data stays in its current stores.
 
 Keep Grafana for visualization and your on-call platform for scheduling, escalation, and incident response. Nightingale also includes dashboards for teams that want to explore data alongside their alerts.
+
+Nightingale ships with a built-in Flashduty media type. For schedules, acknowledgment and escalation, [send a test alert to Flashduty On-call](https://n9e.io/docs/notifications/flashduty?from=nightingale-readme).
 
 Starting without a monitoring stack? The standalone configuration includes an optional embedded TSDB for small, single-instance deployments. [Categraf](https://github.com/flashcatcloud/categraf) is an optional collector for hosts, middleware, databases, and network devices.
 
@@ -221,7 +223,7 @@ Alerting works without AI. The built-in assistant sends prompts and the data it 
 
 **Does Nightingale provide on-call scheduling and escalation?**
 
-Connect an on-call platform such as PagerDuty or [Flashduty](https://flashduty.com) for schedules, escalation policies, and incident response. Nightingale handles rule evaluation, event processing, and notification routing.
+Connect an on-call platform such as PagerDuty or [Flashduty On-call](https://www.flashduty.com/en/products/on-call?from=n9e&utm_source=github&utm_medium=referral&utm_campaign=nightingale_integration&utm_content=nightingale-readme) for schedules, escalation policies, and incident response. Nightingale handles rule evaluation, event processing, and notification routing.
 
 ## Community
 
