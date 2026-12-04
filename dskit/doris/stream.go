@@ -10,15 +10,33 @@ import (
 	"time"
 )
 
+type streamRowBudgetKey struct{}
+
+type rowBudget struct {
+	reserve func(int64) error
+	release func(int64)
+}
+
+// WithStreamRowBudget charges each owned row before copying driver values and
+// releases it when the synchronous consumer returns. Consumers that retain
+// data after returning must make a separate reservation for that data.
+func WithStreamRowBudget(ctx context.Context, reserve func(int64) error, release func(int64)) context.Context {
+	if reserve == nil || release == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, streamRowBudgetKey{}, rowBudget{reserve: reserve, release: release})
+}
+
 // ExecQueryStream executes SQL and synchronously consumes at most limit rows.
 // Each row owns its strings and may be retained by the consumer. The next row is
 // read only after consume returns. A consumer error or reaching limit cancels the
 // unread response before closing rows; no remaining result is drained.
 func (d *Doris) ExecQueryStream(ctx context.Context, database, query string, limit int64, consume func(map[string]any) error) (int64, error) {
-	return d.readRows(ctx, database, query, limit, false, consume)
+	budget, _ := ctx.Value(streamRowBudgetKey{}).(rowBudget)
+	return d.readRows(ctx, database, query, limit, false, budget, consume)
 }
 
-func (d *Doris) readRows(ctx context.Context, database, query string, limit int64, skipScanErrors bool, consume func(map[string]any) error) (count int64, err error) {
+func (d *Doris) readRows(ctx context.Context, database, query string, limit int64, skipScanErrors bool, budget rowBudget, consume func(map[string]any) error) (count int64, err error) {
 	started := time.Now()
 	defer func() {
 		if OnQuery != nil {
@@ -122,7 +140,7 @@ func (d *Doris) readRows(ctx context.Context, database, query string, limit int6
 				_ = rows.Close()
 			}
 		}()
-		count, queryErr, exhausted = consumeDriverRows(queryCtx, rows, limit, skipScanErrors, consume)
+		count, queryErr, exhausted = consumeDriverRows(queryCtx, rows, limit, skipScanErrors, budget, consume)
 		if !exhausted {
 			return driver.ErrBadConn
 		}
@@ -161,7 +179,7 @@ func (d *Doris) openFreshConnection(ctx context.Context, db *sql.DB, database st
 	return connector.Connect(ctx)
 }
 
-func consumeDriverRows(ctx context.Context, rows driver.Rows, limit int64, skipScanErrors bool, consume func(map[string]any) error) (count int64, err error, exhausted bool) {
+func consumeDriverRows(ctx context.Context, rows driver.Rows, limit int64, skipScanErrors bool, budget rowBudget, consume func(map[string]any) error) (count int64, err error, exhausted bool) {
 	columns := rows.Columns()
 	values := make([]driver.Value, len(columns))
 	defer clear(values)
@@ -183,22 +201,57 @@ func consumeDriverRows(ctx context.Context, rows driver.Rows, limit int64, skipS
 		if err := ctx.Err(); err != nil {
 			return count, fmt.Errorf("error iterating rows: %w", err), false
 		}
-		row, scanErr := ownDriverRow(columns, values)
-		if scanErr != nil {
-			if skipScanErrors {
-				continue
-			}
-			return count, scanErr, false
-		}
-		if err := consume(row); err != nil {
+		consumed, err := budget.consumeRow(columns, values, skipScanErrors, consume)
+		if err != nil {
 			return count, err, false
 		}
-		count++
+		if consumed {
+			count++
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return count, fmt.Errorf("error iterating rows: %w", err), false
 	}
 	return count, nil, false
+}
+
+func (b rowBudget) consumeRow(columns []string, values []driver.Value, skipScanErrors bool, consume func(map[string]any) error) (bool, error) {
+	if b.reserve != nil {
+		size := ownedRowBytes(columns, values)
+		if err := b.reserve(size); err != nil {
+			return false, err
+		}
+		if b.release != nil {
+			defer b.release(size)
+		}
+	}
+	row, err := ownDriverRow(columns, values)
+	if err != nil {
+		if skipScanErrors {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, consume(row)
+}
+
+// Strings and byte columns dominate large rows. Include their full byte length
+// and conservatively allow for the Go map, its spare slots, boxed scalars and
+// the result slices that reference the row.
+func ownedRowBytes(columns []string, values []driver.Value) int64 {
+	const rowOverhead = 384
+	const columnOverhead = 96
+	size := int64(rowOverhead) + int64(len(columns))*columnOverhead
+	for i, value := range values {
+		size += int64(len(columns[i]))
+		switch v := value.(type) {
+		case []byte:
+			size += int64(len(v))
+		case string:
+			size += int64(len(v))
+		}
+	}
+	return size
 }
 
 func ownDriverRow(columns []string, values []driver.Value) (map[string]any, error) {

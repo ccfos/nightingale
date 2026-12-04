@@ -143,6 +143,128 @@ func rawFollowup(t *testing.T, client *Doris) {
 		t.Fatalf("pool unusable: n=%d err=%v", n, err)
 	}
 }
+
+func TestExecQueryWithRowBudget(t *testing.T) {
+	ctx := context.Background()
+	client, _, _ := rawTestClient(t)
+	var rowCost int64
+	_, err := client.ExecQueryWithRowBudget(ctx, "", "measure", func(n int64) error {
+		rowCost = n
+		return nil
+	})
+	if err != nil || rowCost < int64(len("owned")) {
+		t.Fatalf("row cost=%d err=%v", rowCost, err)
+	}
+	for _, tc := range []struct {
+		name  string
+		limit int64
+		want  int
+	}{
+		{"exact", 2 * rowCost, 2},
+		{"one_byte_short", 2*rowCost - 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, c, db := rawTestClient(t)
+			exhausted := errors.New("row budget exhausted")
+			remaining := tc.limit
+			rows, err := client.ExecQueryWithRowBudget(ctx, "", "select", func(n int64) error {
+				// ownDriverRow clears the driver's values once it has copied them.
+				if _, ok := c.cursors[0].values[0].([]byte); !ok {
+					t.Fatal("budget checked after driver values were copied")
+				}
+				if n > remaining {
+					return exhausted
+				}
+				remaining -= n
+				return nil
+			})
+			cursor := c.cursors[0]
+			if len(rows) != tc.want || db.Stats().InUse != 0 || cursor.closed != 1 || cursor.drained {
+				t.Fatalf("rows=%d in use=%d closed=%d drained=%t", len(rows), db.Stats().InUse, cursor.closed, cursor.drained)
+			}
+			if tc.want == 2 {
+				if err != nil || remaining != 0 || !cursor.eof {
+					t.Fatalf("exact budget: remaining=%d eof=%t err=%v", remaining, cursor.eof, err)
+				}
+			} else if !errors.Is(err, exhausted) || cursor.next != 2 || !cursor.conn.closed {
+				t.Fatalf("early stop: reads=%d closed=%t err=%v", cursor.next, cursor.conn.closed, err)
+			}
+			rawFollowup(t, client)
+		})
+	}
+}
+
+func TestExecQueryStreamRowBudgetLifetime(t *testing.T) {
+	stop := errors.New("stop reading")
+	cols := (&rawRows{}).Columns()
+	cost := ownedRowBytes(cols, []driver.Value{[]byte("owned"), int64(1), nil, 1.25, true, time.Unix(1, 0).UTC()})
+	for _, tc := range []struct {
+		name        string
+		limit       int64
+		consumerErr error
+		wantCalls   int
+	}{
+		{"exact_reuses_each_row", cost, nil, 2},
+		{"one_byte_short", cost - 1, nil, 0},
+		{"consumer_error", cost, stop, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, driverState, db := rawTestClient(t)
+			var held int64
+			var calls int
+			ctx := WithStreamRowBudget(context.Background(), func(n int64) error {
+				if _, ok := driverState.cursors[0].values[0].([]byte); !ok || held != 0 {
+					t.Fatalf("reserve after copying or before releasing the previous row: held=%d", held)
+				}
+				if n > tc.limit {
+					return stop
+				}
+				held += n
+				return nil
+			}, func(n int64) { held -= n })
+			count, err := client.ExecQueryStream(ctx, "", "select", 10, func(row map[string]any) error {
+				calls++
+				if held != cost || row["body"] == nil {
+					t.Fatalf("consumer missing its row reservation: held=%d", held)
+				}
+				return tc.consumerErr
+			})
+			cursor := driverState.cursors[0]
+			if calls != tc.wantCalls || held != 0 || db.Stats().InUse != 0 || cursor.closed != 1 || cursor.drained {
+				t.Fatalf("calls=%d held=%d inUse=%d cursor=%+v", calls, held, db.Stats().InUse, cursor)
+			}
+			if tc.wantCalls == 2 {
+				if err != nil || count != 2 || !cursor.eof {
+					t.Fatalf("count=%d err=%v eof=%t", count, err, cursor.eof)
+				}
+			} else if !errors.Is(err, stop) || count != 0 || cursor.next != 1 || !cursor.conn.closed {
+				t.Fatalf("count=%d err=%v reads=%d closed=%t", count, err, cursor.next, cursor.conn.closed)
+			}
+			rawFollowup(t, client)
+		})
+	}
+}
+
+func TestRowCountProbeReleasesEachRow(t *testing.T) {
+	for _, rows := range []int{2, 3} {
+		client, _, db := rawTestClient(t, rawPlan{rows: rows})
+		var held int64
+		var reservations int
+		ctx := WithStreamRowBudget(context.Background(), func(n int64) error {
+			if held != 0 {
+				t.Fatal("probe retained the previous row")
+			}
+			reservations++
+			held = n
+			return nil
+		}, func(n int64) { held -= n })
+		err := client.probeRowCount(ctx, "", "SELECT body FROM logs", 2)
+		if (err == nil) != (rows == 2) || held != 0 || reservations != rows || db.Stats().InUse != 0 {
+			t.Fatalf("rows=%d err=%v held=%d reservations=%d inUse=%d", rows, err, held, reservations, db.Stats().InUse)
+		}
+	}
+}
+
 func TestExecQueryRawOwnershipAndPoolReuse(t *testing.T) {
 	client, c, db := rawTestClient(t)
 	var saved []map[string]any

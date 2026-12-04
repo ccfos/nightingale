@@ -26,7 +26,8 @@ const (
 	ShowIndexFieldColumnName = "column_name"
 	ShowIndexKeyName         = "key_name"
 
-	SQLShowIndex = "SHOW INDEX FROM "
+	SQLShowIndex     = "SHOW INDEX FROM "
+	sqlShowDatabases = "SHOW DATABASES"
 )
 
 // Doris struct to hold connection details and the connection object
@@ -91,8 +92,39 @@ func NewDorisWithSettings(ctx context.Context, settings interface{}) (*Doris, er
 	if err := mapstructure.Decode(settingsMap, newest); err != nil {
 		return nil, err
 	}
+	newest.ApplyDefaults()
 
 	return newest, nil
+}
+
+// ApplyDefaults populates zero-valued runtime defaults before the Doris client is shared concurrently.
+func (d *Doris) ApplyDefaults() {
+	if d == nil {
+		return
+	}
+	if d.Timeout == 0 {
+		d.Timeout = 60000
+	}
+	d.MaxIdleConns, d.MaxOpenConns, d.ConnMaxLifetime = d.effectivePoolConfig()
+	if d.MaxQueryRows == 0 {
+		d.MaxQueryRows = 500
+	}
+}
+
+func (d *Doris) effectivePoolConfig() (maxIdleConns, maxOpenConns, connMaxLifetime int) {
+	maxIdleConns = d.MaxIdleConns
+	if maxIdleConns == 0 {
+		maxIdleConns = 10
+	}
+	maxOpenConns = d.MaxOpenConns
+	if maxOpenConns == 0 {
+		maxOpenConns = 100
+	}
+	connMaxLifetime = d.ConnMaxLifetime
+	if connMaxLifetime == 0 {
+		connMaxLifetime = 14400
+	}
+	return maxIdleConns, maxOpenConns, connMaxLifetime
 }
 
 // NewConn establishes a new connection to Doris
@@ -106,22 +138,7 @@ func (d *Doris) NewConn(ctx context.Context, database string) (*sql.DB, error) {
 		}
 	}
 
-	// Set default values similar to postgres implementation
-	if d.Timeout == 0 {
-		d.Timeout = 60000
-	}
-	if d.MaxIdleConns == 0 {
-		d.MaxIdleConns = 10
-	}
-	if d.MaxOpenConns == 0 {
-		d.MaxOpenConns = 100
-	}
-	if d.ConnMaxLifetime == 0 {
-		d.ConnMaxLifetime = 14400
-	}
-	if d.MaxQueryRows == 0 {
-		d.MaxQueryRows = 500
-	}
+	maxIdleConns, maxOpenConns, connMaxLifetime := d.effectivePoolConfig()
 
 	var keys []string
 	keys = append(keys, d.Addr)
@@ -135,26 +152,24 @@ func (d *Doris) NewConn(ctx context.Context, database string) (*sql.DB, error) {
 	if ok {
 		return conn.(*sql.DB), nil
 	}
-	var db *sql.DB
-	var err error
-	defer func() {
-		if db != nil && err == nil {
-			pool.PoolClient.Store(cachedKey, db)
-		}
-	}()
 
 	// Simplified connection logic for Doris using MySQL driver
 	dsn := d.readDSN(database)
-	db, err = sql.Open("mysql", dsn)
+	db, err := sql.Open("mysql", dsn)
 	if err != nil {
 		return nil, err
 	}
 
 	// Set connection pool configuration
-	db.SetMaxIdleConns(d.MaxIdleConns)
-	db.SetMaxOpenConns(d.MaxOpenConns)
-	db.SetConnMaxLifetime(time.Duration(d.ConnMaxLifetime) * time.Second)
+	db.SetMaxIdleConns(maxIdleConns)
+	db.SetMaxOpenConns(maxOpenConns)
+	db.SetConnMaxLifetime(time.Duration(connMaxLifetime) * time.Second)
 
+	actual, loaded := pool.PoolClient.LoadOrStore(cachedKey, db)
+	if loaded {
+		_ = db.Close()
+		return actual.(*sql.DB), nil
+	}
 	return db, nil
 }
 
@@ -176,22 +191,7 @@ func (d *Doris) NewWriteConn(ctx context.Context, database string) (*sql.DB, err
 		}
 	}
 
-	// Set default values similar to postgres implementation
-	if d.Timeout == 0 {
-		d.Timeout = 60000
-	}
-	if d.MaxIdleConns == 0 {
-		d.MaxIdleConns = 10
-	}
-	if d.MaxOpenConns == 0 {
-		d.MaxOpenConns = 100
-	}
-	if d.ConnMaxLifetime == 0 {
-		d.ConnMaxLifetime = 14400
-	}
-	if d.MaxQueryRows == 0 {
-		d.MaxQueryRows = 500
-	}
+	maxIdleConns, maxOpenConns, connMaxLifetime := d.effectivePoolConfig()
 
 	// Use write user credentials
 	user := d.UserWrite
@@ -209,30 +209,28 @@ func (d *Doris) NewWriteConn(ctx context.Context, database string) (*sql.DB, err
 	if ok {
 		return conn.(*sql.DB), nil
 	}
-	var db *sql.DB
-	var err error
-	defer func() {
-		if db != nil && err == nil {
-			pool.PoolClient.Store(cachedKey, db)
-		}
-	}()
 
 	// Simplified connection logic for Doris using MySQL driver
 	dsn := fmt.Sprintf("%s:%s@tcp(%s)/%s?charset=utf8", user, password, d.Addr, database)
-	db, err = sql.Open("mysql", dsn)
+	db, err := sql.Open("mysql", dsn)
 	if err != nil {
 		return nil, err
 	}
 
 	// Set connection pool configuration for write connections
 	// Use more conservative values since write operations are typically less frequent
-	writeMaxIdleConns := max(d.MaxIdleConns/5, 2)
-	writeMaxOpenConns := max(d.MaxOpenConns/10, 5)
+	writeMaxIdleConns := max(maxIdleConns/5, 2)
+	writeMaxOpenConns := max(maxOpenConns/10, 5)
 
 	db.SetMaxIdleConns(writeMaxIdleConns)
 	db.SetMaxOpenConns(writeMaxOpenConns)
-	db.SetConnMaxLifetime(time.Duration(d.ConnMaxLifetime) * time.Second)
+	db.SetConnMaxLifetime(time.Duration(connMaxLifetime) * time.Second)
 
+	actual, loaded := pool.PoolClient.LoadOrStore(cachedKey, db)
+	if loaded {
+		_ = db.Close()
+		return actual.(*sql.DB), nil
+	}
 	return db, nil
 }
 
@@ -255,7 +253,7 @@ func (d *Doris) ShowDatabases(ctx context.Context) ([]string, error) {
 		return []string{}, err
 	}
 
-	rows, err := db.QueryContext(timeoutCtx, "SHOW DATABASES")
+	rows, err := db.QueryContext(timeoutCtx, sqlShowDatabases)
 	if err != nil {
 		return nil, err
 	}
@@ -344,8 +342,9 @@ func (d *Doris) ShowResources(ctx context.Context, resourceType string) ([]strin
 
 // ShowTables lists all tables in a given database
 func (d *Doris) ShowTables(ctx context.Context, database string) ([]string, error) {
-	if err := sqlbase.ValidateIdentifier(database); err != nil {
-		return nil, fmt.Errorf("show tables: %w", err)
+	query, err := showTablesSQL(database)
+	if err != nil {
+		return nil, err
 	}
 	timeoutCtx, cancel := d.createTimeoutContext(ctx)
 	defer cancel()
@@ -355,7 +354,6 @@ func (d *Doris) ShowTables(ctx context.Context, database string) ([]string, erro
 		return nil, err
 	}
 
-	query := "SHOW TABLES IN " + sqlbase.QuoteBacktick(database)
 	rows, err := db.QueryContext(timeoutCtx, query)
 	if err != nil {
 		return nil, err
@@ -374,6 +372,42 @@ func (d *Doris) ShowTables(ctx context.Context, database string) ([]string, erro
 		return nil, fmt.Errorf("error iterating rows: %w", err)
 	}
 	return tables, nil
+}
+
+func showTablesSQL(database string) (string, error) {
+	if err := sqlbase.ValidateIdentifier(database); err != nil {
+		return "", fmt.Errorf("show tables: %w", err)
+	}
+	return "SHOW TABLES IN " + sqlbase.QuoteBacktick(database), nil
+}
+
+// ShowDatabasesStream visits names synchronously and stops on the first consumer error.
+func (d *Doris) ShowDatabasesStream(ctx context.Context, visit func(string) error) error {
+	return d.streamNames(ctx, "", sqlShowDatabases, visit)
+}
+
+// ShowTablesStream uses the same database and statement as ShowTables.
+func (d *Doris) ShowTablesStream(ctx context.Context, database string, visit func(string) error) error {
+	query, err := showTablesSQL(database)
+	if err != nil {
+		return err
+	}
+	return d.streamNames(ctx, database, query, visit)
+}
+
+func (d *Doris) streamNames(ctx context.Context, database, query string, visit func(string) error) error {
+	_, err := d.ExecQueryStream(ctx, database, query, math.MaxInt64, func(row map[string]any) error {
+		// SHOW returns a single text column whose label depends on the database.
+		if len(row) == 1 {
+			for _, value := range row {
+				if name, ok := value.(string); ok {
+					return visit(name)
+				}
+			}
+		}
+		return nil
+	})
+	return err
 }
 
 // DescTable describes the schema of a specified table in Doris
@@ -576,7 +610,14 @@ func (d *Doris) SelectRows(ctx context.Context, database, table, query string) (
 // one is registered. The hook receives the user-supplied ctx so observers can
 // pull CallContext (or anything else) attached upstream.
 func (d *Doris) ExecQuery(ctx context.Context, database string, sql string) (results []map[string]interface{}, err error) {
-	_, err = d.readRows(ctx, database, sql, math.MaxInt64, true, func(row map[string]any) error {
+	return d.ExecQueryWithRowBudget(ctx, database, sql, nil)
+}
+
+// ExecQueryWithRowBudget reserves space for each result row before copying it
+// from the driver. The caller owns successful reservations for the result's
+// lifetime, including on early return. A reservation error stops the cursor.
+func (d *Doris) ExecQueryWithRowBudget(ctx context.Context, database, sql string, reserve func(int64) error) (results []map[string]interface{}, err error) {
+	_, err = d.readRows(ctx, database, sql, math.MaxInt64, true, rowBudget{reserve: reserve}, func(row map[string]any) error {
 		results = append(results, row)
 		return nil
 	})

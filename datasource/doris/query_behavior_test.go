@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/ccfos/nightingale/v6/datasource"
 	dsdoris "github.com/ccfos/nightingale/v6/dskit/doris"
@@ -35,6 +37,30 @@ func queryDoris(t *testing.T) *Doris {
 		require.NoError(t, sqlDB.Close())
 	})
 	return d
+}
+
+func TestQueryDataDefaultTimeAfterScan(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := queryDoris(t)
+		query := map[string]any{
+			"sql":    "SELECT NULL AS ts, 1 AS v UNION ALL SELECT 0, 2 UNION ALL SELECT NULL, 3 LIMIT 3",
+			"keys":   map[string]string{"timeKey": "ts", "valueKey": "v"},
+			"offset": 7,
+		}
+		streamed, err := client.QueryDataBounded(context.Background(), query, func(newSeries bool, _ model.Metric) error {
+			if newSeries {
+				time.Sleep(2 * time.Second)
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		direct, err := client.QueryData(context.Background(), query)
+		require.NoError(t, err)
+		require.Equal(t, direct, streamed)
+		require.Len(t, streamed, 1)
+		end := float64(time.Now().Unix() - 7)
+		require.Equal(t, [][]float64{{0, 2}, {end, 1}, {end, 3}}, streamed[0].Values)
+	})
 }
 
 func TestInit_DecodesDorisSettings(t *testing.T) {

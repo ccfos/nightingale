@@ -3,6 +3,7 @@ package doris
 import (
 	"context"
 	"database/sql"
+	"sync"
 	"testing"
 
 	"github.com/ccfos/nightingale/v6/dskit/pool"
@@ -303,6 +304,7 @@ func TestNewConn_AppliesDefaultsAndReusesLazyConnection(t *testing.T) {
 	})
 
 	// sql.Open creates a lazy handle. Never Ping or query this MySQL connection.
+	// NewConn must not mutate d in place so concurrent callers never race.
 	first, err := d.NewConn(context.Background(), "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = first.Close() })
@@ -310,12 +312,104 @@ func TestNewConn_AppliesDefaultsAndReusesLazyConnection(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Same(t, first, second)
+	require.Equal(t, 0, d.Timeout)
+	require.Equal(t, 0, d.MaxIdleConns)
+	require.Equal(t, 0, d.MaxOpenConns)
+	require.Equal(t, 0, d.ConnMaxLifetime)
+	require.Equal(t, 0, d.MaxQueryRows)
+	require.Equal(t, 100, first.Stats().MaxOpenConnections)
+
+	d.ApplyDefaults()
 	require.Equal(t, 60000, d.Timeout)
 	require.Equal(t, 10, d.MaxIdleConns)
 	require.Equal(t, 100, d.MaxOpenConns)
 	require.Equal(t, 14400, d.ConnMaxLifetime)
 	require.Equal(t, 500, d.MaxQueryRows)
-	require.Equal(t, 100, first.Stats().MaxOpenConnections)
+}
+
+func TestNewConn_ConcurrentRaceFree(t *testing.T) {
+	d := &Doris{Addr: "127.0.0.1:1", User: t.Name()}
+	key := d.Addr + ":" + d.User + ":"
+	previous, existed := pool.PoolClient.Load(key)
+	t.Cleanup(func() {
+		if v, ok := pool.PoolClient.Load(key); ok {
+			if db, ok := v.(*sql.DB); ok && db != nil {
+				_ = db.Close()
+			}
+		}
+		pool.PoolClient.Delete(key)
+		if existed {
+			pool.PoolClient.Store(key, previous)
+		}
+	})
+
+	const workers = 16
+	dbs := make([]*sql.DB, workers)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			db, err := d.NewConn(context.Background(), "")
+			require.NoError(t, err)
+			require.NotNil(t, db)
+			dbs[idx] = db
+			_, cancel := d.createTimeoutContext(context.Background())
+			cancel()
+			_ = d.CheckMaxQueryRows(context.Background(), "", "SELECT 1 LIMIT 1")
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	cached, ok := pool.PoolClient.Load(key)
+	require.True(t, ok)
+	for i, db := range dbs {
+		require.Same(t, cached, db, "caller %d received duplicate *sql.DB instance", i)
+	}
+}
+
+func TestNewWriteConn_ConcurrentRaceFree(t *testing.T) {
+	d := &Doris{Addr: "127.0.0.1:1", User: "reader", EnableWrite: true, UserWrite: t.Name()}
+	key := d.Addr + ":" + d.UserWrite + "::metrics"
+	previous, existed := pool.PoolClient.Load(key)
+	t.Cleanup(func() {
+		if v, ok := pool.PoolClient.Load(key); ok {
+			if db, ok := v.(*sql.DB); ok && db != nil {
+				_ = db.Close()
+			}
+		}
+		pool.PoolClient.Delete(key)
+		if existed {
+			pool.PoolClient.Store(key, previous)
+		}
+	})
+
+	const workers = 16
+	dbs := make([]*sql.DB, workers)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			db, err := d.NewWriteConn(context.Background(), "metrics")
+			require.NoError(t, err)
+			require.NotNil(t, db)
+			dbs[idx] = db
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	cached, ok := pool.PoolClient.Load(key)
+	require.True(t, ok)
+	for i, db := range dbs {
+		require.Same(t, cached, db, "write caller %d received duplicate *sql.DB instance", i)
+	}
 }
 
 func TestNewWriteConn_UsesDedicatedCredentialsAndConservativePool(t *testing.T) {
