@@ -27,9 +27,9 @@
   <a href="#community">Community</a>
 </p>
 
-[English](README.md) | [中文](README_zh.md) | [日本語](README_ja.md)
+[English](README.md) | [中文](README_zh.md) | [日本語](README_ja.md) | [Русский](README_ru.md)
 
-Nightingale brings alert rules, event processing, and notification routing into one place. Connect Prometheus, VictoriaMetrics, Elasticsearch, Loki, ClickHouse, and other data sources you already run, then deliver alerts to Slack, PagerDuty, and your team's existing tools.
+Nightingale brings alert rules, event processing, and notification routing into one place. Connect Prometheus, VictoriaMetrics, Elasticsearch, Loki, ClickHouse, and other data sources you already run, then deliver alerts to Slack, PagerDuty, [Flashduty](https://flashduty.com), and your team's existing tools.
 
 **Self-hosted · Apache-2.0 · Built-in AI agent · MCP server**
 
@@ -80,7 +80,7 @@ Starting without a monitoring stack? The standalone configuration includes an op
 | Reusable integrations | Start with bundled collector configurations, alert rules, and dashboards. Review queries and thresholds for your environment before enabling them. |
 | Distributed evaluation | Distribute rules across alerting engines and use `n9e-edge` to evaluate alerts close to remote data sources. |
 
-Notification integrations include **Slack, PagerDuty, Discord, Email, Telegram, Mattermost, Jira, and Jira Service Management**, with HTTP webhooks and scripts for custom destinations. See the [native notification channel reference](doc/api/notify-channel-native.md) for configuration details.
+Notification integrations include **Slack, PagerDuty, Flashduty, Discord, Email, Telegram, Mattermost, Jira, and Jira Service Management**, with HTTP webhooks and scripts for custom destinations. See the [native notification channel reference](doc/api/notify-channel-native.md) for configuration details.
 
 For automated responses, connect [ibex](https://github.com/flashcatcloud/ibex) to run predefined remediation scripts when an alert fires.
 
@@ -221,7 +221,7 @@ Alerting works without AI. The built-in assistant sends prompts and the data it 
 
 **Does Nightingale provide on-call scheduling and escalation?**
 
-Connect an on-call platform such as PagerDuty for schedules, escalation policies, and incident response. Nightingale handles rule evaluation, event processing, and notification routing.
+Connect an on-call platform such as PagerDuty or [Flashduty](https://flashduty.com) for schedules, escalation policies, and incident response. Nightingale handles rule evaluation, event processing, and notification routing.
 
 ## Community
 
