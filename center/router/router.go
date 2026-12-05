@@ -102,6 +102,9 @@ type Router struct {
 	// nil means agents run with no external tool sources.
 	AgentToolSourcesHook func(agent *models.AIAgent, me *models.User) []aiagent.ToolSource
 
+	// DorisShowTablesAllowed checks the database before the datasource is queried.
+	DorisShowTablesAllowed func(c *gin.Context, datasourceID int64, database string) bool
+
 	// aiSkillSyncOnce ensures the DB→FS full sync runs at most once per process
 	// lifetime (startup goroutine + first chat handler both call through the
 	// same once). aiSkillSyncMu serializes the full sync against single-skill
