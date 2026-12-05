@@ -9,13 +9,11 @@ import (
 
 	"github.com/ccfos/nightingale/v6/datasource"
 	"github.com/ccfos/nightingale/v6/dskit/doris"
-	"github.com/ccfos/nightingale/v6/dskit/sqlbase"
 	"github.com/ccfos/nightingale/v6/dskit/types"
 	"github.com/ccfos/nightingale/v6/models"
 	"github.com/ccfos/nightingale/v6/pkg/macros"
 
 	"github.com/mitchellh/mapstructure"
-	"github.com/prometheus/common/model"
 	"github.com/toolkits/pkg/logger"
 
 	"github.com/ccfos/nightingale/v6/pkg/logx"
@@ -148,14 +146,14 @@ func (d *Doris) QueryMapData(ctx context.Context, query interface{}) ([]map[stri
 	return logs, nil
 }
 
-func prepareDataQuery(query interface{}) (*QueryParam, *doris.QueryParam, error) {
+func (d *Doris) QueryData(ctx context.Context, query interface{}) ([]models.DataResp, error) {
 	dorisQueryParam := new(QueryParam)
 	if err := mapstructure.Decode(query, dorisQueryParam); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if dorisQueryParam.Keys.ValueKey == "" {
-		return nil, nil, fmt.Errorf("valueKey is required")
+		return nil, fmt.Errorf("valueKey is required")
 	}
 
 	// 设置默认 interval
@@ -186,11 +184,11 @@ func prepareDataQuery(query interface{}) (*QueryParam, *doris.QueryParam, error)
 		var err error
 		dorisQueryParam.SQL, err = macros.Macro(dorisQueryParam.SQL, dorisQueryParam.From, dorisQueryParam.To, DorisType)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 
-	return dorisQueryParam, &doris.QueryParam{
+	items, err := d.QueryTimeseries(ctx, &doris.QueryParam{
 		Database: dorisQueryParam.Database,
 		Sql:      dorisQueryParam.SQL,
 		Keys: types.Keys{
@@ -199,41 +197,12 @@ func prepareDataQuery(query interface{}) (*QueryParam, *doris.QueryParam, error)
 			TimeKey:  dorisQueryParam.Keys.TimeKey,
 			Offset:   dorisQueryParam.Offset,
 		},
-	}, nil
-}
-
-func (d *Doris) QueryData(ctx context.Context, query interface{}) ([]models.DataResp, error) {
-	// Local alerts return the SQL connection before formatting the time series.
-	return d.queryData(ctx, query, d.QueryTimeseries)
-}
-
-// QueryDataBounded streams Doris SQL rows into time series and invokes onPoint on each
-// emitted point so callers can enforce series, point, and byte budgets mid-scan.
-func (d *Doris) QueryDataBounded(ctx context.Context, query interface{}, onPoint func(newSeries bool, metric model.Metric) error) ([]models.DataResp, error) {
-	return d.QueryDataWithPointBudget(ctx, query, nil, onPoint)
-}
-
-// QueryDataWithPointBudget reserves point and index storage before growing each series.
-// The caller owns these reservations until the result is encoded or discarded.
-func (d *Doris) QueryDataWithPointBudget(ctx context.Context, query interface{}, budget sqlbase.PointStorageBudget, onPoint func(newSeries bool, metric model.Metric) error) ([]models.DataResp, error) {
-	return d.queryData(ctx, query, func(ctx context.Context, param *doris.QueryParam) ([]types.MetricValues, error) {
-		param.PointBudget = budget
-		return d.QueryTimeseriesStream(ctx, param, onPoint)
 	})
-}
-
-func (d *Doris) queryData(ctx context.Context, query interface{}, fetch func(context.Context, *doris.QueryParam) ([]types.MetricValues, error)) ([]models.DataResp, error) {
-	dorisQueryParam, param, err := prepareDataQuery(query)
-	if err != nil {
-		return nil, err
-	}
-
-	items, err := fetch(ctx, param)
 	if err != nil {
 		logx.Warningf(ctx, "query:%+v get data err:%v", dorisQueryParam, err)
 		return []models.DataResp{}, err
 	}
-	data := make([]models.DataResp, 0, len(items))
+	data := make([]models.DataResp, 0)
 	for i := range items {
 		data = append(data, models.DataResp{
 			Ref:    dorisQueryParam.Ref,

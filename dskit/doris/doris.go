@@ -26,8 +26,7 @@ const (
 	ShowIndexFieldColumnName = "column_name"
 	ShowIndexKeyName         = "key_name"
 
-	SQLShowIndex     = "SHOW INDEX FROM "
-	sqlShowDatabases = "SHOW DATABASES"
+	SQLShowIndex = "SHOW INDEX FROM "
 )
 
 // Doris struct to hold connection details and the connection object
@@ -253,7 +252,7 @@ func (d *Doris) ShowDatabases(ctx context.Context) ([]string, error) {
 		return []string{}, err
 	}
 
-	rows, err := db.QueryContext(timeoutCtx, sqlShowDatabases)
+	rows, err := db.QueryContext(timeoutCtx, "SHOW DATABASES")
 	if err != nil {
 		return nil, err
 	}
@@ -342,9 +341,8 @@ func (d *Doris) ShowResources(ctx context.Context, resourceType string) ([]strin
 
 // ShowTables lists all tables in a given database
 func (d *Doris) ShowTables(ctx context.Context, database string) ([]string, error) {
-	query, err := showTablesSQL(database)
-	if err != nil {
-		return nil, err
+	if err := sqlbase.ValidateIdentifier(database); err != nil {
+		return nil, fmt.Errorf("show tables: %w", err)
 	}
 	timeoutCtx, cancel := d.createTimeoutContext(ctx)
 	defer cancel()
@@ -354,6 +352,7 @@ func (d *Doris) ShowTables(ctx context.Context, database string) ([]string, erro
 		return nil, err
 	}
 
+	query := "SHOW TABLES IN " + sqlbase.QuoteBacktick(database)
 	rows, err := db.QueryContext(timeoutCtx, query)
 	if err != nil {
 		return nil, err
@@ -372,42 +371,6 @@ func (d *Doris) ShowTables(ctx context.Context, database string) ([]string, erro
 		return nil, fmt.Errorf("error iterating rows: %w", err)
 	}
 	return tables, nil
-}
-
-func showTablesSQL(database string) (string, error) {
-	if err := sqlbase.ValidateIdentifier(database); err != nil {
-		return "", fmt.Errorf("show tables: %w", err)
-	}
-	return "SHOW TABLES IN " + sqlbase.QuoteBacktick(database), nil
-}
-
-// ShowDatabasesStream visits names synchronously and stops on the first consumer error.
-func (d *Doris) ShowDatabasesStream(ctx context.Context, visit func(string) error) error {
-	return d.streamNames(ctx, "", sqlShowDatabases, visit)
-}
-
-// ShowTablesStream uses the same database and statement as ShowTables.
-func (d *Doris) ShowTablesStream(ctx context.Context, database string, visit func(string) error) error {
-	query, err := showTablesSQL(database)
-	if err != nil {
-		return err
-	}
-	return d.streamNames(ctx, database, query, visit)
-}
-
-func (d *Doris) streamNames(ctx context.Context, database, query string, visit func(string) error) error {
-	_, err := d.ExecQueryStream(ctx, database, query, math.MaxInt64, func(row map[string]any) error {
-		// SHOW returns a single text column whose label depends on the database.
-		if len(row) == 1 {
-			for _, value := range row {
-				if name, ok := value.(string); ok {
-					return visit(name)
-				}
-			}
-		}
-		return nil
-	})
-	return err
 }
 
 // DescTable describes the schema of a specified table in Doris
@@ -610,14 +573,7 @@ func (d *Doris) SelectRows(ctx context.Context, database, table, query string) (
 // one is registered. The hook receives the user-supplied ctx so observers can
 // pull CallContext (or anything else) attached upstream.
 func (d *Doris) ExecQuery(ctx context.Context, database string, sql string) (results []map[string]interface{}, err error) {
-	return d.ExecQueryWithRowBudget(ctx, database, sql, nil)
-}
-
-// ExecQueryWithRowBudget reserves space for each result row before copying it
-// from the driver. The caller owns successful reservations for the result's
-// lifetime, including on early return. A reservation error stops the cursor.
-func (d *Doris) ExecQueryWithRowBudget(ctx context.Context, database, sql string, reserve func(int64) error) (results []map[string]interface{}, err error) {
-	_, err = d.readRows(ctx, database, sql, math.MaxInt64, true, rowBudget{reserve: reserve}, func(row map[string]any) error {
+	_, err = d.readRows(ctx, database, sql, math.MaxInt64, true, func(row map[string]any) error {
 		results = append(results, row)
 		return nil
 	})

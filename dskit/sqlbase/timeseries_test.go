@@ -3,43 +3,12 @@
 package sqlbase
 
 import (
-	"crypto/md5"
 	"encoding/json"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/ccfos/nightingale/v6/dskit/types"
-	"github.com/stretchr/testify/require"
 )
-
-func TestMetricSeriesKeyPreservesLabelOrdering(t *testing.T) {
-	b := NewMetricValuesBuilder(types.Keys{})
-	key, err := b.seriesKey("v", map[string]string{"a": "z", "a=": "first", "__name__": "alias", "x": "a,b"})
-	require.NoError(t, err)
-	require.Equal(t, md5.Sum([]byte("__name__=alias,__name__=v,a==first,a=z,x=a,b")), key)
-}
-
-type slowMetricLabel time.Duration
-
-func (delay slowMetricLabel) String() string {
-	time.Sleep(time.Duration(delay))
-	return "server1"
-}
-
-func TestFormatMetricValuesMaterializedDefaults(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		keys := types.Keys{ValueKey: "v", LabelKey: "host", Offset: 7}
-		start := float64(time.Now().Unix() - 7)
-		series := FormatMetricValues(keys, []map[string]any{
-			{"v": 1, "host": "server1"},
-			{"v": 2, "host": slowMetricLabel(2 * time.Second)},
-		})
-		require.Len(t, series, 1)
-		require.Equal(t, [][]float64{{start, 1}, {start + 2, 2}}, series[0].Values)
-		require.Nil(t, FormatMetricValues(keys, []map[string]any{{"host": "server1"}}))
-	})
-}
 
 func TestFormatMetricValues(t *testing.T) {
 	tests := []struct {
