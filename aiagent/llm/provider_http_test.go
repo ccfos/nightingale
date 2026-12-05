@@ -40,7 +40,8 @@ func TestClaudeGenerate_PostsMessagesAndParsesResponse(t *testing.T) {
 		{"type":"thinking","thinking":"inspect","signature":"sig"},
 		{"type":"redacted_thinking","data":"opaque"},
 		{"type":"tool_use","id":"c1","name":"lookup","input":{"id":7}}],
-		"stop_reason":"tool_use","usage":{"input_tokens":11,"output_tokens":5}
+		"stop_reason":"tool_use","usage":{"input_tokens":11,"output_tokens":5,
+		"cache_creation_input_tokens":20,"cache_read_input_tokens":300}
 	}`)
 	client, err := NewClaude(&Config{
 		Model: "claude-test", BaseURL: srv.URL + "/v1/", Headers: map[string]string{"X-Tenant": "ops"},
@@ -66,18 +67,24 @@ func TestClaudeGenerate_PostsMessagesAndParsesResponse(t *testing.T) {
 	require.Equal(t, "ops", got.header.Get("X-Tenant"))
 	require.Empty(t, got.header.Get("x-api-key"))
 	require.Equal(t, "claude-test", got.body["model"])
-	require.Equal(t, "system rules", got.body["system"])
+	ephemeral := map[string]any{"type": "ephemeral"}
+	require.Equal(t, []any{map[string]any{
+		"type": "text", "text": "system rules", "cache_control": ephemeral,
+	}}, got.body["system"])
 	require.Equal(t, float64(99), got.body["max_tokens"])
 	require.Equal(t, []any{map[string]any{
-		"role": "user", "content": []any{map[string]any{"type": "text", "text": "inspect CPU"}},
+		"role": "user", "content": []any{map[string]any{"type": "text", "text": "inspect CPU", "cache_control": ephemeral}},
 	}}, got.body["messages"])
 	require.Equal(t, []any{map[string]any{
 		"name": "lookup", "description": "find a target", "input_schema": map[string]any{"type": "object"},
+		"cache_control": ephemeral,
 	}}, got.body["tools"])
 	require.Equal(t, "CPU normal", resp.Content)
 	require.Equal(t, "inspect", resp.ReasoningContent)
 	require.Equal(t, "tool_use", resp.FinishReason)
-	require.Equal(t, &Usage{PromptTokens: 11, CompletionTokens: 5, TotalTokens: 16}, resp.Usage)
+	// input_tokens excludes the cached and cache-write parts; PromptTokens is
+	// the full input so that CachedTokens/PromptTokens is the hit ratio.
+	require.Equal(t, &Usage{PromptTokens: 331, CompletionTokens: 5, TotalTokens: 336, CachedTokens: 300, CacheWriteTokens: 20}, resp.Usage)
 	require.Equal(t, []ThinkingBlock{
 		{Type: "thinking", Thinking: "inspect", Signature: "sig"},
 		{Type: "redacted_thinking", Data: "opaque"},
@@ -159,7 +166,8 @@ func TestClaudeGenerateStream_ReportsProviderError(t *testing.T) {
 func TestGeminiGenerate_PostsContentAndParsesUsage(t *testing.T) {
 	srv, received := providerHTTPServer(t, http.StatusOK, `{
 		"candidates":[{"content":{"role":"model","parts":[{"text":"inspect","thought":true},{"text":"normal"}]},
-		"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":3,"totalTokenCount":11}
+		"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":3,"totalTokenCount":11,
+		"cachedContentTokenCount":6}
 	}`)
 	client, err := NewGemini(&Config{
 		Model: "gemini-test", BaseURL: srv.URL + "/v1beta", Headers: map[string]string{"X-Tenant": "ops"},
@@ -195,7 +203,7 @@ func TestGeminiGenerate_PostsContentAndParsesUsage(t *testing.T) {
 	require.Equal(t, "normal", resp.Content)
 	require.Equal(t, "inspect", resp.ReasoningContent)
 	require.Equal(t, "STOP", resp.FinishReason)
-	require.Equal(t, &Usage{PromptTokens: 8, CompletionTokens: 3, TotalTokens: 11}, resp.Usage)
+	require.Equal(t, &Usage{PromptTokens: 8, CompletionTokens: 3, TotalTokens: 11, CachedTokens: 6}, resp.Usage)
 }
 
 func TestGeminiGenerateStream_ParsesSplitJSONAndSignedCall(t *testing.T) {
