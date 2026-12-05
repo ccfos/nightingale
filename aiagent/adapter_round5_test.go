@@ -114,7 +114,7 @@ func TestProcessorAdapter_ProcessWritesRenderedAnswer(t *testing.T) {
 	require.Equal(t, "CPU is healthy", result.Event.AnnotationsJSON["diagnosis"])
 	require.Len(t, fake.reqs, 1)
 	messages := fake.reqs[0].Messages
-	require.Equal(t, "CPU high: why?", messages[len(messages)-1].Content)
+	require.Equal(t, "CPU high: why?", withoutTimeNote(t, messages[len(messages)-1].Content))
 }
 
 func TestProcessorAdapter_ProcessReportsAgentFailure(t *testing.T) {

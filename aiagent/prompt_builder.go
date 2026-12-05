@@ -143,11 +143,25 @@ func (a *Agent) appendSkillCatalog(sb *strings.Builder, rc *runCtx) {
 
 // buildNativeSystemPrompt 构建工具循环模式的系统提示词：注入 Skills 与环境信息。
 // 不在提示词里铺工具说明——工具经原生 tools 参数下发（见 buildNativeToolDefs）。
+//
+// The system prompt heads the cache prefix of every request, so it holds no
+// per-request value (the current time goes into the user message) and its
+// sections run from the most to the least widely shared: process-wide static
+// text, the caller's static instructions, the action's preloaded skills, then
+// the per-user skill catalog. The guided follow-up rule stays last for recency;
+// it is static, so it only re-caches when something before it changes.
 func (a *Agent) buildNativeSystemPrompt(rc *runCtx) string {
 	var sb strings.Builder
 
 	sb.WriteString(prompts.NativeSystemPrompt)
 	sb.WriteString("\n\n")
+	sb.WriteString(llm.BuildEnvSection())
+	sb.WriteString("\n")
+
+	if instructions := strings.TrimSpace(a.cfg.SystemInstructions); instructions != "" {
+		sb.WriteString(instructions)
+		sb.WriteString("\n\n")
+	}
 
 	if len(rc.skills) > 0 {
 		skillContents := make([]string, len(rc.skills))
@@ -164,8 +178,6 @@ func (a *Agent) buildNativeSystemPrompt(rc *runCtx) string {
 
 	// 可用技能目录（按需 load_skill）
 	a.appendSkillCatalog(&sb, rc)
-
-	sb.WriteString(llm.BuildEnvSection())
 
 	a.appendGuidedFollowup(&sb)
 

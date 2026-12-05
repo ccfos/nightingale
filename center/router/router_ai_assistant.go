@@ -466,17 +466,20 @@ func (rt *Router) processAssistantMessage(parentCtx context.Context, parentCance
 
 	// general_chat 子模式分类器（knowledge/data_query 的二次 LLM 分类）已随路由
 	// 收缩一并删除：通用路径成为主路径后它会在每条开放消息上多烧一次 LLM 调用；
-	// "该不该查文档/查数据"由主模型按 buildGeneralChatPrompt 的工具纪律自行决定
+	// "该不该查文档/查数据"由主模型按 chat.SystemInstructions 的工具纪律自行决定
 	// （search_n9e_docs 恒在工具集内）。
 
+	// The user message carries only this turn's content. The static
+	// instructions are chat.SystemInstructions in the system prompt (below), so
+	// that they stay in the provider's prompt cache from turn to turn.
 	userPrompt := ""
 	if handler.BuildPrompt != nil {
 		userPrompt = handler.BuildPrompt(chatReq)
 	}
 	// Pin LLM output to the UI language. Appended AFTER the action-specific
-	// prompt so it lands at the tail of the agent's system instruction — the
-	// position LLMs weight highest for "respond in X" directives. Empty lang
-	// returns "" so we fall back to the LLM's auto-detection behavior.
+	// prompt so it lands at the tail of the user message — the position LLMs
+	// weight highest for "respond in X" directives. Empty lang returns "" so we
+	// fall back to the LLM's auto-detection behavior.
 	userPrompt += chat.LanguageDirective(lang)
 	// System-level safety net: surface the front-end context map to the LLM
 	// even when BuildPrompt doesn't read every key (see chat/context_dump.go
@@ -522,6 +525,7 @@ func (rt *Router) processAssistantMessage(parentCtx context.Context, parentCance
 		Tools:              tools,
 		Timeout:            agentTotalTimeout,
 		Stream:             true,
+		SystemInstructions: chat.SystemInstructions,
 		UserPromptRendered: userPrompt,
 		GuidedFollowup:     true, // 交互式 chat：末尾给可点选的"下一步"建议
 		Skills:             skillCfg,
@@ -858,9 +862,10 @@ func (rt *Router) processAssistantMessage(parentCtx context.Context, parentCance
 	msg.Incomplete = incomplete
 
 	// Persist the full structured transcript (not just the final answer): prior
-	// history + the user query + this turn's tool-call/observation messages + a
-	// terminal assistant answer or non-replayable page-action summary. Tool
-	// products (e.g. proposal_id) thus survive into the next turn's replay.
+	// history + the user message as the agent sent it (the first transcript
+	// message) + this turn's tool-call/observation messages + a terminal
+	// assistant answer or non-replayable page-action summary. Tool products
+	// (e.g. proposal_id) thus survive into the next turn's replay.
 	historyContent := fullContent
 	if pageAction != nil {
 		historyContent = pageActionHistoryContent(pageAction)
@@ -1213,6 +1218,14 @@ func assembleSegmentResponses(segments []*streamSegment, finalMarkdown, streamID
 // (turnMsgs, emitted by the tool loop via StreamTypeTranscript) + a single
 // terminal assistant message holding the cleaned final answer (fullContent).
 //
+// When the agent ran, turnMsgs opens with the user message exactly as it was
+// sent (current time, action guidance, front-end context included), and that
+// message is persisted instead of the bare query. The next turn then replays
+// the same bytes the model saw, which keeps the provider's prompt cache valid
+// across the turn boundary; persisting the bare query made every new turn
+// re-bill the previous turn's whole tool loop. query is used only for turns
+// that never reached the agent (preflight halts, deterministic resumes).
+//
 // The terminal assistant turn is always (re)built here from fullContent rather
 // than taken from turnMsgs, so the next turn's replay sees the clean answer, not
 // the raw "Thought:/Final Answer:" scaffolding. A pure function: no I/O, unit-
@@ -1221,7 +1234,9 @@ func assembleSegmentResponses(segments []*streamSegment, finalMarkdown, streamID
 func assembleTurnHistory(prev []aiagent.ChatMessage, query string, turnMsgs []aiagent.ChatMessage, fullContent string) []aiagent.ChatMessage {
 	out := make([]aiagent.ChatMessage, 0, len(prev)+len(turnMsgs)+2)
 	out = append(out, prev...)
-	out = append(out, aiagent.ChatMessage{Role: "user", Content: query})
+	if len(turnMsgs) == 0 || turnMsgs[0].Role != "user" {
+		out = append(out, aiagent.ChatMessage{Role: "user", Content: query})
+	}
 	out = append(out, turnMsgs...)
 	if fullContent != "" {
 		out = append(out, aiagent.ChatMessage{Role: "assistant", Content: fullContent})

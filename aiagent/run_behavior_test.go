@@ -51,7 +51,7 @@ func TestAgentRun_PreservesHistoryAndRendersPrompt(t *testing.T) {
 	require.Equal(t, llm.RoleSystem, messages[0].Role)
 	require.Equal(t, "earlier", messages[1].Content)
 	require.Equal(t, "acknowledged", messages[2].Content)
-	require.Equal(t, "web-1: up / CPU high", messages[3].Content)
+	require.Equal(t, "web-1: up / CPU high", withoutTimeNote(t, messages[3].Content))
 	require.Equal(t, history, req.History)
 }
 

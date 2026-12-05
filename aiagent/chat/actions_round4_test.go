@@ -96,8 +96,11 @@ func TestLookup_GeneralChatIncludesReadAndGatedWriteTools(t *testing.T) {
 	prompt := handler.BuildPrompt(req)
 	tools := handler.SelectTools(req)
 
-	require.Contains(t, prompt, req.UserInput)
-	require.Contains(t, prompt, "search_n9e_docs")
+	// The user message is the user's words; the static instructions live in
+	// the system prompt, where they stay in the provider's prompt cache.
+	require.Equal(t, req.UserInput, prompt)
+	require.Contains(t, SystemInstructions, "search_n9e_docs")
+	require.NotContains(t, SystemInstructions, "%s")
 	require.Contains(t, tools, "search_active_alerts")
 	require.Contains(t, tools, "search_n9e_docs")
 	require.Contains(t, tools, "create_alert_rule")
@@ -124,6 +127,10 @@ func TestLookup_CreationPromptUsesSelectedContext(t *testing.T) {
 	require.Contains(t, tools, "create_alert_rule")
 	require.Contains(t, tools, "create_notify_rule")
 	require.Contains(t, tools, "list_datasources")
+	// Same tool list as general_chat, in the same order: a conversation that
+	// alternates between the two actions keeps one cached request prefix.
+	general, _ := Lookup("general_chat")
+	require.Equal(t, general.SelectTools(req), tools)
 }
 
 func TestLookup_UnknownActionIsAbsent(t *testing.T) {
