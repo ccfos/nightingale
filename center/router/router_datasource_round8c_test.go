@@ -50,7 +50,7 @@ func TestR8cDatasourceUpsertPluginConfiguration(t *testing.T) {
 				require.Zero(t, n)
 				return
 			}
-			require.JSONEq(t, `{"error":{"message":{}}}`, w.Body.String())
+			require.JSONEq(t, `{"error":"save rejected"}`, w.Body.String())
 			require.NotEmpty(t, captured.Name)
 			require.Equal(t, "enabled", captured.Status)
 			if tc.plugin == models.OPENSEARCH {
@@ -98,7 +98,7 @@ func TestR8cDatasourceElasticsearchVersionProbe(t *testing.T) {
 				db.AddError(errors.New("save rejected"))
 			}))
 			w := r8cRequest(t, rt.datasourceUpsert, ds, "/1")
-			require.JSONEq(t, `{"error":{"message":{}}}`, w.Body.String())
+			require.JSONEq(t, `{"error":"save rejected"}`, w.Body.String())
 			require.NotEmpty(t, captured.Name)
 			if err == nil {
 				require.Equal(t, tc.want, captured.SettingsJson["version"])

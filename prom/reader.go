@@ -10,6 +10,7 @@ import (
 
 	"github.com/ccfos/nightingale/v6/models"
 	"github.com/ccfos/nightingale/v6/pkg/ctx"
+	"github.com/ccfos/nightingale/v6/pkg/dsauth"
 	"github.com/ccfos/nightingale/v6/pkg/poster"
 	"github.com/ccfos/nightingale/v6/pkg/prom"
 
@@ -92,12 +93,14 @@ func (pc *PromClientMap) loadFromDatabase() {
 			}
 		}
 
+		auth := ds.AuthJson.Normalize()
 		po := PromOption{
 			ClusterName:         ds.Name,
 			Url:                 strings.TrimSpace(ds.HTTPJson.Url),
 			WriteAddr:           writeAddr,
-			BasicAuthUser:       ds.AuthJson.BasicAuthUser,
-			BasicAuthPass:       ds.AuthJson.BasicAuthPassword,
+			BasicAuthUser:       auth.BasicAuthUser,
+			BasicAuthPass:       auth.BasicAuthPassword,
+			Auth:                auth.Config,
 			Timeout:             ds.HTTPJson.Timeout,
 			DialTimeout:         ds.HTTPJson.DialTimeout,
 			MaxIdleConnsPerHost: ds.HTTPJson.MaxIdleConnsPerHost,
@@ -110,11 +113,16 @@ func (pc *PromClientMap) loadFromDatabase() {
 			po.Url = internalAddr
 		}
 
+		if err = dsauth.Validate(po.Auth); err != nil {
+			logger.Errorf("datasource id=%d name=%s auth validation failed: %v", dsId, ds.Name, err)
+			continue
+		}
+
 		newCluster[dsId] = struct{}{}
 		if pc.IsNil(dsId) {
 			// first time
 			if err = pc.setClientFromPromOption(dsId, po); err != nil {
-				logger.Errorf("failed to setClientFromPromOption po:%+v err:%v", po, err)
+				logger.Errorf("failed to setClientFromPromOption po:%s err:%v", po, err)
 				continue
 			}
 
@@ -127,6 +135,10 @@ func (pc *PromClientMap) loadFromDatabase() {
 		if !has || !localPo.Equal(po) {
 			if err = pc.setClientFromPromOption(dsId, po); err != nil {
 				logger.Errorf("failed to setClientFromPromOption: %v", err)
+				// Evict the previous client so an updated datasource whose auth
+				// or transport setup fails does not keep querying with old credentials.
+				pc.Del(dsId)
+				PromOptions.Del(dsId)
 				continue
 			}
 
@@ -151,9 +163,14 @@ func (pc *PromClientMap) newReaderClientFromPromOption(po PromOption) (api.Clien
 		return nil, fmt.Errorf("failed to create TLS config: %v", err)
 	}
 
+	rt, err := dsauth.Wrap(newPromTransport(po, tlsConfig), po.Auth)
+	if err != nil {
+		return nil, err
+	}
+
 	return api.NewClient(api.Config{
 		Address:      po.Url,
-		RoundTripper: newPromTransport(po, tlsConfig),
+		RoundTripper: rt,
 	})
 }
 
@@ -163,9 +180,14 @@ func (pc *PromClientMap) newWriterClientFromPromOption(po PromOption) (api.Clien
 		return nil, fmt.Errorf("failed to create TLS config: %v", err)
 	}
 
+	rt, err := dsauth.Wrap(newPromTransport(po, tlsConfig), po.Auth)
+	if err != nil {
+		return nil, err
+	}
+
 	return api.NewClient(api.Config{
 		Address:      po.WriteAddr,
-		RoundTripper: newPromTransport(po, tlsConfig),
+		RoundTripper: rt,
 	})
 }
 
@@ -220,7 +242,7 @@ func (pc *PromClientMap) setClientFromPromOption(datasourceId int64, po PromOpti
 		Headers:       po.Headers,
 	})
 
-	logger.Debugf("setClientFromPromOption: %d, %+v", datasourceId, po)
+	logger.Debugf("setClientFromPromOption: %d, %s", datasourceId, po)
 	pc.Set(datasourceId, reader, w)
 
 	return nil

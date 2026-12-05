@@ -16,6 +16,7 @@ import (
 	lokikit "github.com/ccfos/nightingale/v6/dskit/loki"
 	dskittypes "github.com/ccfos/nightingale/v6/dskit/types"
 	"github.com/ccfos/nightingale/v6/models"
+	"github.com/ccfos/nightingale/v6/pkg/dsauth"
 
 	"github.com/mitchellh/mapstructure"
 	gc "github.com/patrickmn/go-cache"
@@ -101,8 +102,9 @@ func (vl *Loki) Validate(ctx context.Context) error {
 	if _, err := url.Parse(vl.LokiAddr); err != nil {
 		return fmt.Errorf("invalid loki.addr: %w", err)
 	}
-	if (vl.LokiBasic.LokiUser != "" && vl.LokiBasic.LokiPass == "") ||
-		(vl.LokiBasic.LokiUser == "" && vl.LokiBasic.LokiPass != "") {
+	if !vl.Auth.IsCloud() &&
+		((vl.LokiBasic.LokiUser != "" && vl.LokiBasic.LokiPass == "") ||
+			(vl.LokiBasic.LokiUser == "" && vl.LokiBasic.LokiPass != "")) {
 		return fmt.Errorf("both username and password must be provided")
 	}
 	if vl.Timeout == 0 {
@@ -126,7 +128,8 @@ func (vl *Loki) Equal(other datasource.Datasource) bool {
 		vl.Timeout == o.Timeout &&
 		vl.MaxQueryRows == o.MaxQueryRows &&
 		vl.ClusterName == o.ClusterName &&
-		reflect.DeepEqual(vl.Headers, o.Headers)
+		reflect.DeepEqual(vl.Headers, o.Headers) &&
+		vl.Auth.Equal(o.Auth)
 }
 
 func (vl *Loki) QueryLog(ctx context.Context, queryParam interface{}) ([]interface{}, int64, error) {
@@ -635,8 +638,61 @@ func (vl *Loki) labelNamesCacheKey(selector string, start, end int64) string {
 	for _, key := range headerKeys {
 		parts = append(parts, key+"="+vl.Headers[key])
 	}
+	parts = appendAuthCacheKey(parts, vl.Auth)
 	sum := sha1.Sum([]byte(strings.Join(parts, "\x00")))
 	return "loki-label-names:" + hex.EncodeToString(sum[:])
+}
+
+func appendAuthCacheKey(parts []string, cfg dsauth.Config) []string {
+	auth := cfg.Normalize()
+	if !auth.IsCloud() {
+		return parts
+	}
+	parts = append(parts, "auth="+auth.Type)
+	switch auth.Type {
+	case dsauth.TypeSigV4:
+		if auth.SigV4 != nil {
+			parts = append(parts,
+				"region="+auth.SigV4.Region,
+				"service="+auth.SigV4.Service,
+				"cred="+auth.SigV4.CredentialType,
+				"ak="+auth.SigV4.AccessKey,
+				"role="+auth.SigV4.RoleArn,
+				"ext="+auth.SigV4.ExternalId,
+			)
+		}
+	case dsauth.TypeOAuth2:
+		if auth.OAuth2 != nil {
+			parts = append(parts,
+				"token_url="+auth.OAuth2.TokenURL,
+				"client_id="+auth.OAuth2.ClientId,
+			)
+			scopes := append([]string(nil), auth.OAuth2.Scopes...)
+			sort.Strings(scopes)
+			for _, scope := range scopes {
+				parts = append(parts, "scope="+scope)
+			}
+			paramKeys := make([]string, 0, len(auth.OAuth2.EndpointParams))
+			for k := range auth.OAuth2.EndpointParams {
+				paramKeys = append(paramKeys, k)
+			}
+			sort.Strings(paramKeys)
+			for _, k := range paramKeys {
+				parts = append(parts, "param:"+k+"="+auth.OAuth2.EndpointParams[k])
+			}
+		}
+	case dsauth.TypeAzure:
+		if auth.Azure != nil {
+			parts = append(parts,
+				"cloud="+auth.Azure.Cloud,
+				"cred="+auth.Azure.CredentialType,
+				"tenant="+auth.Azure.TenantId,
+				"client_id="+auth.Azure.ClientId,
+				"scope="+auth.Azure.Scope,
+			)
+		}
+	}
+	return parts
 }
 
 func timestampHourBucket(value int64) int64 {
