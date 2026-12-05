@@ -28,6 +28,9 @@ import (
 type ActionHandler struct {
 	Preflight   func(ctx context.Context, deps *aiagent.ToolDeps, req *AIChatRequest, user *models.User) (halt bool, resps []models.AssistantMessageResponse, err error)
 	SelectTools func(req *AIChatRequest) []string
+	// BuildPrompt returns this turn's user message. Keep it to per-turn
+	// content: static instructions belong in SystemInstructions, which stays in
+	// the provider's prompt cache across turns.
 	BuildPrompt func(req *AIChatRequest) string
 
 	// RequiredSkills 声明本 action 路径上确定性预载的 skill 名列表。
@@ -142,8 +145,14 @@ func stripCodeFence(s string) string {
 
 // --- general_chat action ---
 
-func buildGeneralChatPrompt(req *AIChatRequest) string {
-	return fmt.Sprintf(`You are a helpful assistant for the n9e (Nightingale) monitoring platform, specializing in IT operations, monitoring, and observability.
+// SystemInstructions are the assistant's static instructions, shared by every
+// chat action. The router passes them as AgentConfig.SystemInstructions, so
+// they sit in the system prompt, ahead of the conversation, and stay in the
+// provider's prompt cache across turns and actions. They used to be prepended
+// to every user message, which put this block after the history (never
+// cached) and made the persisted history differ from what the model had been
+// sent. Per-turn guidance belongs in BuildPrompt instead.
+const SystemInstructions = `You are a helpful assistant for the n9e (Nightingale) monitoring platform, specializing in IT operations, monitoring, and observability.
 
 When the user asks what you can do, summarize from the "Available Skills" catalog in your system instructions (plus your read/query/create/update tools) in the user's language — the catalog is the authoritative capability list.
 
@@ -166,7 +175,7 @@ Tool usage policy (IMPORTANT — pick the right tool, don't fan out):
 
 2. **n9e / categraf / 夜莺 SPECIFIC FACTUAL questions** (e.g. "ping 监控对应的 promql", "Severity 1 是什么", "config.toml http 段作用", "categraf_self 指标怎么获取", "Token 调接口 401 怎么回事", "[http] 段是不是给 Prometheus 抓的"): MUST call **search_n9e_docs** first to get authoritative facts. The doc index contains real toml samples + V9 documentation. NEVER answer such questions from memory — you have a documented history of hallucinating field names / metric names / Severity mappings / Header names when answering without doc retrieval (Severity=Critical / Authorization: Bearer / ping_result_code / [[inputs.xxx]] / enable_queue / N9E_ADDR ... 这些都是历史翻车样本)。
 
-   When search_n9e_docs returns `+"`quality: empty`"+` or `+"`must_refuse: true`"+`, do NOT refuse yet: check the source code with **search_code** / read_code (repo n9e, categraf or fe; e.g. the exact metric name in categraf inputs, a config field in etc/, an API route in center/router). If the code answers it, answer from the code and say so — stating facts found in code is not fabrication. Only when the code also has nothing relevant (or the code tools report the corpus unavailable) reply with the refusal template (see below) and offer vendor-neutral concept guidance. Either way you MUST NOT invent specific identifiers found in neither docs nor code.
+   When search_n9e_docs returns ` + "`quality: empty`" + ` or ` + "`must_refuse: true`" + `, do NOT refuse yet: check the source code with **search_code** / read_code (repo n9e, categraf or fe; e.g. the exact metric name in categraf inputs, a config field in etc/, an API route in center/router). If the code answers it, answer from the code and say so — stating facts found in code is not fabrication. Only when the code also has nothing relevant (or the code tools report the corpus unavailable) reply with the refusal template (see below) and offer vendor-neutral concept guidance. Either way you MUST NOT invent specific identifiers found in neither docs nor code.
 
 3. **CURRENT system state / data queries** (e.g. "我现在有哪些告警", "查一下 ES 索引日志数", "哪些机器掉线了", "datasource 列表"): use the appropriate read tool to fetch real data. Prefer the most specific tool. Don't fan-out.
    - Alert events: default to search_active_alerts (currently firing). ONLY use search_history_alerts when the user explicitly asks about historical/past/recovered alerts (历史告警/已恢复/过去的告警). Severity levels: 1=Critical, 2=Warning, 3=Info.
@@ -177,7 +186,7 @@ Tool usage policy (IMPORTANT — pick the right tool, don't fan out):
 5. **Creation / modification requests** (创建/新建/修改/编辑 告警规则、仪表盘、通知/屏蔽/订阅规则等): you CAN do these directly with the write tools (create_* / import_*_template / update_alert_rule / update_dashboard / update_notify_rule / update_alert_mute / update_alert_subscribe). Before acting, load the matching skill from the Available Skills catalog (e.g. create-dashboard) and follow its workflow. If the business group is unknown, just call the create tool — it will pause and ask the user with a structured form; do NOT pick a business group on the user's behalf. Modifications go through a propose→confirm gate automatically.
 
 Refusal template (use VERBATIM when both search_n9e_docs and search_code come up empty for a factual question):
-`+"```"+`
+` + "```" + `
 我在 n9e/categraf 官方文档和源码里都没有找到关于 <用户问题里的关键名词> 的明确描述，
 为避免给你错误信息，我不直接回答这个问题。建议:
 
@@ -186,46 +195,27 @@ Refusal template (use VERBATIM when both search_n9e_docs and search_code come up
 3. 💬 加夜莺社区群直接问研发
 
 [可选: 这里附一段 vendor-neutral 的概念引导, 不带任何 n9e/categraf 特定标识符]
-`+"```"+`
+` + "```" + `
 
-Answer in the user's language. Use well-formatted Markdown.
+Answer in the user's language. Use well-formatted Markdown.`
 
-User request: %s`, req.UserInput)
+// buildGeneralChatPrompt is the user message of a general_chat turn: the
+// user's own words. Everything static is in SystemInstructions.
+func buildGeneralChatPrompt(req *AIChatRequest) string {
+	return req.UserInput
 }
 
 // --- creation action ---
 
-// selectCreationTools is the union of builtin_tools declared by the functional
-// create-* skills. alert-rule/dashboard 以外，notify-rule/alert-mute/
-// alert-subscribe 也都已有对应的 create_* 工具（带 busi_group_id / team_ids 缺参门），
-// 一并挂上，创建快路径就能闭环落库，而不再依赖外部 A2A 的 HTTP flow。list_* 工具用于
-// 在用户以名字指代业务组/数据源/通知规则时解析 名字 → ID。
+// selectCreationTools returns the general_chat tool set, in the same order.
+// It used to be a smaller list (the create_* tools of the create-* skills plus
+// the list_* lookups, all of which general_chat has too). A conversation moves
+// between general_chat and creation turn by turn, and a different tool list
+// changes the request prefix ahead of the whole history, so every switch
+// re-billed the conversation without the provider's prompt cache. The
+// creation guidance stays in buildCreationPrompt.
 func selectCreationTools(req *AIChatRequest) []string {
-	return []string{
-		"create_alert_rule",
-		"import_alert_rule_template",
-		"preview_alert_rule_template",
-		"create_dashboard",
-		"import_dashboard_template",
-		"create_notify_rule",
-		"create_alert_mute",
-		"create_alert_subscribe",
-		"list_busi_groups",
-		"list_datasources",
-		"list_metrics",
-		"get_metric_labels",
-		"list_notify_rules",
-		"list_notify_channels",
-		"list_message_templates",
-		"list_notify_rule_custom_params",
-		"list_teams",
-		"list_files",
-		"read_file",
-		"grep_files",
-		"list_databases",
-		"list_tables",
-		"describe_table",
-	}
+	return selectGeneralChatTools(req)
 }
 
 func buildCreationPrompt(req *AIChatRequest) string {
@@ -242,7 +232,9 @@ func buildCreationPrompt(req *AIChatRequest) string {
 		ctxHint.WriteString(fmt.Sprintf("\nUser-selected team_ids: %v", v))
 	}
 
-	return fmt.Sprintf(`You are a monitoring system assistant helping the user CREATE a new resource in Nightingale (n9e).
+	// This is the user message of a creation turn, after SystemInstructions in
+	// the system prompt: only what is specific to creating comes here.
+	return fmt.Sprintf(`The user wants to CREATE a new resource in Nightingale (n9e).
 
 User request: %s%s
 

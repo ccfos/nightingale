@@ -141,8 +141,9 @@ func (a *Agent) finalizeExhaustedLoop(ctx context.Context, req *AgentRequest, me
 	emitHeader() // 收尾轮没有任何正文时（空/出错），header 紧挨兜底摘要下发
 
 	body := out.Content // 出错时可能是已推流的半截正文，保留以与流一致
-	logger.Infof("%s finalize after max iterations: trace=%s finish_reason=%s content_len=%d ignored_tool_calls=%d err=%v",
-		config.LogPrefix, loopTraceID(config.RequestID, req.Params), out.FinishReason, len(out.Content), len(out.ToolCalls), err)
+	logger.Infof("%s finalize after max iterations: trace=%s finish_reason=%s content_len=%d ignored_tool_calls=%d err=%v %s",
+		config.LogPrefix, loopTraceID(config.RequestID, req.Params), out.FinishReason, len(out.Content), len(out.ToolCalls), err,
+		usageLogFields(out.Usage))
 	if err != nil || strings.TrimSpace(out.Content) == "" {
 		fallback := progressSummary(resp.Steps, lang)
 		if body != "" {
@@ -223,9 +224,26 @@ func logLLMRound(config *ToolLoopConfig, trace string, iteration int, out native
 	for _, tc := range out.ToolCalls {
 		names = append(names, tc.Name)
 	}
-	logger.Infof("%s round: trace=%s iter=%d/%d finish_reason=%s content_len=%d reasoning_len=%d thinking_blocks=%d tool_calls=%d tools=[%s]",
+	logger.Infof("%s round: trace=%s iter=%d/%d finish_reason=%s content_len=%d reasoning_len=%d thinking_blocks=%d tool_calls=%d tools=[%s] %s",
 		config.LogPrefix, trace, iteration+1, config.MaxIterations, out.FinishReason,
-		len(out.Content), len(out.Reasoning), len(out.ThinkingBlocks), len(out.ToolCalls), strings.Join(names, ","))
+		len(out.Content), len(out.Reasoning), len(out.ThinkingBlocks), len(out.ToolCalls), strings.Join(names, ","),
+		usageLogFields(out.Usage))
+}
+
+// usageLogFields renders token usage for the round log, with the prompt cache
+// hit ratio: the number to watch when a prompt change might break the cache
+// prefix. usage=none means the provider reported nothing (some
+// OpenAI-compatible endpoints omit usage on streams).
+func usageLogFields(u *llm.Usage) string {
+	if u == nil {
+		return "usage=none"
+	}
+	hit := 0.0
+	if u.PromptTokens > 0 {
+		hit = float64(u.CachedTokens) * 100 / float64(u.PromptTokens)
+	}
+	return fmt.Sprintf("prompt_tokens=%d cached_tokens=%d cache_write_tokens=%d cache_hit=%.1f%% completion_tokens=%d",
+		u.PromptTokens, u.CachedTokens, u.CacheWriteTokens, hit, u.CompletionTokens)
 }
 
 // logToolCall 每次工具执行后的脱敏诊断行：只记参数摘要/长度与结果长度/是否报错。

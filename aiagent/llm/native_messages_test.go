@@ -47,8 +47,8 @@ func TestClaudeConvertRequest_ToolTurns(t *testing.T) {
 	c := &Claude{config: &Config{Model: "m"}}
 	req := c.convertRequest(&GenerateRequest{Messages: nativeToolMsgs()})
 
-	if req.System != "sys" {
-		t.Fatalf("system = %q", req.System)
+	if len(req.System) != 1 || req.System[0].Type != "text" || req.System[0].Text != "sys" {
+		t.Fatalf("system = %+v", req.System)
 	}
 	// Strict alternation: user / assistant(tool_use) / user(merged tool_results) / assistant
 	roles := make([]string, 0, len(req.Messages))

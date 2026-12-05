@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 
 	"github.com/toolkits/pkg/logger"
 )
@@ -23,6 +24,11 @@ const DefaultOpenAIURL = "https://api.openai.com/v1/chat/completions"
 type OpenAI struct {
 	config *Config
 	client *http.Client
+
+	// noStreamOptions is set once the endpoint has rejected stream_options, so
+	// later streams skip it instead of failing a request first. Instances are
+	// shared through ClientCache, hence atomic.
+	noStreamOptions atomic.Bool
 }
 
 // NewOpenAI creates a new OpenAI provider
@@ -81,6 +87,10 @@ type openAIRequest struct {
 	Temperature         float64         `json:"temperature,omitempty"`
 	TopP                float64         `json:"top_p,omitempty"`
 	Stream              bool            `json:"stream,omitempty"`
+	// StreamOptions asks for a final usage chunk on streams. Without it most
+	// endpoints report no usage at all when streaming, which leaves prompt
+	// cache hits invisible.
+	StreamOptions *openAIStreamOptions `json:"stream_options,omitempty"`
 
 	// extraBody 不出现在 JSON tag 里——由 MarshalJSON 平铺到顶层。
 	// 用于把 LLMConfig.ExtraBody 透传给厂商特定字段（如 dashscope 的 enable_thinking）。
@@ -119,6 +129,17 @@ func (r openAIRequest) MarshalJSON() ([]byte, error) {
 		m[k] = v
 	}
 	return json.Marshal(m)
+}
+
+type openAIStreamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
+}
+
+// isStreamOptionsError reports a 4xx caused by an endpoint that does not accept
+// stream_options (strict schemas answer "extra inputs are not permitted" or
+// "unrecognized request argument" naming the field).
+func isStreamOptionsError(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "stream_options")
 }
 
 // usesMaxCompletionTokens 判断模型是否属于 OpenAI 新一代推理模型家族
@@ -281,16 +302,46 @@ type openAIResponse struct {
 		Delta        openAIMessage `json:"delta"`
 		FinishReason string        `json:"finish_reason"`
 	} `json:"choices"`
-	Usage *struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-		TotalTokens      int `json:"total_tokens"`
-	} `json:"usage,omitempty"`
+	Usage *openAIUsage `json:"usage,omitempty"`
 	Error *struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`
 		Code    string `json:"code"`
 	} `json:"error,omitempty"`
+}
+
+// openAIUsage covers the cached-token fields of the OpenAI-compatible
+// providers in use: prompt_tokens_details.cached_tokens (OpenAI, Azure, Qwen,
+// GLM, Doubao and most others), prompt_cache_hit_tokens (DeepSeek) and a
+// top-level cached_tokens (Moonshot/Kimi).
+type openAIUsage struct {
+	PromptTokens        int `json:"prompt_tokens"`
+	CompletionTokens    int `json:"completion_tokens"`
+	TotalTokens         int `json:"total_tokens"`
+	PromptTokensDetails *struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details,omitempty"`
+	PromptCacheHitTokens int `json:"prompt_cache_hit_tokens,omitempty"`
+	CachedTokens         int `json:"cached_tokens,omitempty"`
+}
+
+func (u *openAIUsage) toUsage() *Usage {
+	if u == nil {
+		return nil
+	}
+	cached := u.CachedTokens
+	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens > cached {
+		cached = u.PromptTokensDetails.CachedTokens
+	}
+	if u.PromptCacheHitTokens > cached {
+		cached = u.PromptCacheHitTokens
+	}
+	return &Usage{
+		PromptTokens:     u.PromptTokens,
+		CompletionTokens: u.CompletionTokens,
+		TotalTokens:      u.TotalTokens,
+		CachedTokens:     cached,
+	}
 }
 
 func (o *OpenAI) Generate(ctx context.Context, req *GenerateRequest) (*GenerateResponse, error) {
@@ -331,16 +382,27 @@ func (o *OpenAI) Generate(ctx context.Context, req *GenerateRequest) (*GenerateR
 func (o *OpenAI) GenerateStream(ctx context.Context, req *GenerateRequest) (<-chan StreamChunk, error) {
 	openAIReq := o.convertRequest(req)
 	openAIReq.Stream = true
+	// A stream_options the user put into CustomParams wins (extraBody never
+	// overrides explicit fields, so leave the explicit one unset then).
+	if _, custom := openAIReq.extraBody["stream_options"]; !custom && !o.noStreamOptions.Load() {
+		openAIReq.StreamOptions = &openAIStreamOptions{IncludeUsage: true}
+	}
 
 	resp, err := o.doStreamRequest(ctx, openAIReq)
-	if err != nil {
-		// 与 Generate 一致的兜底：名字识别漏判时按 400 提示改名重试一次
-		if !swapToMaxCompletionTokens(openAIReq, err) {
+	// Each fallback fixes one field and is tried at most once, so this loop
+	// ends after at most two retries.
+	for err != nil {
+		switch {
+		case openAIReq.StreamOptions != nil && isStreamOptionsError(err):
+			logger.Warningf("[OpenAI] endpoint rejected stream_options, streaming without usage from now on: %v", err)
+			o.noStreamOptions.Store(true)
+			openAIReq.StreamOptions = nil
+		case swapToMaxCompletionTokens(openAIReq, err):
+			// 与 Generate 一致的兜底：名字识别漏判时按 400 提示改名重试一次
+		default:
 			return nil, err
 		}
-		if resp, err = o.doStreamRequest(ctx, openAIReq); err != nil {
-			return nil, err
-		}
+		resp, err = o.doStreamRequest(ctx, openAIReq)
 	}
 
 	ch := make(chan StreamChunk, 100)
@@ -446,6 +508,7 @@ func (o *OpenAI) streamResponse(ctx context.Context, resp *http.Response, ch cha
 
 	reader := bufio.NewReader(resp.Body)
 	var toolCalls openAIToolCallAggregator
+	var usage *Usage // include_usage 的末尾 chunk（choices 为空）带整次调用的用量
 
 	// finish 在流正常收尾时把聚合好的完整 tool_call 整块抛出后再发 Done；
 	// 出错路径不 flush——参数片段不完整，吐出去只会变成损坏的 JSON 调用。
@@ -470,7 +533,7 @@ func (o *OpenAI) streamResponse(ctx context.Context, resp *http.Response, ch cha
 		if len(calls) > 0 {
 			ch <- StreamChunk{ToolCalls: calls}
 		}
-		ch <- StreamChunk{Done: true}
+		ch <- StreamChunk{Done: true, Usage: usage}
 	}
 
 	for {
@@ -509,6 +572,9 @@ func (o *OpenAI) streamResponse(ctx context.Context, resp *http.Response, ch cha
 		var streamResp openAIResponse
 		if err := json.Unmarshal([]byte(data), &streamResp); err != nil {
 			continue
+		}
+		if streamResp.Usage != nil {
+			usage = streamResp.Usage.toUsage()
 		}
 
 		if len(streamResp.Choices) > 0 {
@@ -635,13 +701,7 @@ func (o *OpenAI) convertResponse(resp *openAIResponse) *GenerateResponse {
 		}
 	}
 
-	if resp.Usage != nil {
-		result.Usage = &Usage{
-			PromptTokens:     resp.Usage.PromptTokens,
-			CompletionTokens: resp.Usage.CompletionTokens,
-			TotalTokens:      resp.Usage.TotalTokens,
-		}
-	}
+	result.Usage = resp.Usage.toUsage()
 
 	return result
 }

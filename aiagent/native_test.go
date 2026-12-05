@@ -33,8 +33,8 @@ func TestRunNativeLoop_PageActionEndsWithoutTranscript(t *testing.T) {
 	a := &Agent{cfg: &AgentConfig{MaxIterations: 3, Timeout: 30000}, llmClient: fake}
 	streamChan := make(chan *StreamChunk, 10)
 	resp := a.runNativeLoop(context.Background(), &AgentRequest{PageActions: []models.AssistantPageAction{action}},
-		[]ChatMessage{{Role: "user", Content: "生成查询"}}, buildNativeToolDefs([]AgentTool{pageActionTool([]models.AssistantPageAction{action})}),
-		&ToolLoopConfig{MaxIterations: 3, StreamChan: streamChan, EmitTranscript: true, Tools: []AgentTool{pageActionTool([]models.AssistantPageAction{action})}})
+		[]ChatMessage{{Role: "user", Content: "生成查询"}}, buildNativeToolDefs([]AgentTool{pageActionTool()}),
+		&ToolLoopConfig{MaxIterations: 3, StreamChan: streamChan, EmitTranscript: true, Tools: []AgentTool{pageActionTool()}})
 	close(streamChan)
 	if !resp.Success || resp.Content != "" || fake.call != 1 {
 		t.Fatalf("response = %+v, calls=%d", resp, fake.call)
@@ -73,7 +73,7 @@ func TestRunNativeLoop_PageActionKeepsCompletedSiblingTranscript(t *testing.T) {
 		}},
 	}}}
 	writeTool := AgentTool{Name: "noop_write", Description: "write a proposal", Type: ToolTypeProcessor}
-	tools := []AgentTool{writeTool, pageActionTool([]models.AssistantPageAction{action})}
+	tools := []AgentTool{writeTool, pageActionTool()}
 	a := &Agent{cfg: &AgentConfig{MaxIterations: 3, Timeout: 30000}, llmClient: fake}
 	a.SetExternalToolHandler(func(ctx context.Context, tool *AgentTool, args map[string]interface{}, req *AgentRequest) (string, error) {
 		return `{"proposal_id":"p-1"}`, nil
@@ -130,7 +130,7 @@ func TestRunNativeLoop_PageActionTrimsOnlyUnfinishedCalls(t *testing.T) {
 		}},
 	}}}
 	writeTool := AgentTool{Name: "noop_write", Description: "write a proposal", Type: ToolTypeProcessor}
-	tools := []AgentTool{writeTool, pageActionTool([]models.AssistantPageAction{action})}
+	tools := []AgentTool{writeTool, pageActionTool()}
 	a := &Agent{cfg: &AgentConfig{MaxIterations: 3, Timeout: 30000}, llmClient: fake}
 	a.SetExternalToolHandler(func(ctx context.Context, tool *AgentTool, args map[string]interface{}, req *AgentRequest) (string, error) {
 		return `{"proposal_id":"p-1"}`, nil
@@ -202,6 +202,17 @@ func TestRunNativeLoop_PageActionFailureEntersTranscript(t *testing.T) {
 	}
 }
 
+// withoutTimeNote checks that a user message opens with the current-time note
+// and returns the rest of it.
+func withoutTimeNote(t *testing.T, content string) string {
+	t.Helper()
+	head, rest, ok := strings.Cut(content, "\n\n")
+	if !ok || !strings.HasPrefix(head, "[Current time: ") {
+		t.Fatalf("user message does not open with the current-time note: %q", content)
+	}
+	return rest
+}
+
 func TestPageActionSystemPromptUsesPageSchema(t *testing.T) {
 	actions := []models.AssistantPageAction{{
 		Name:        "set_metric_query",
@@ -214,7 +225,7 @@ func TestPageActionSystemPromptUsesPageSchema(t *testing.T) {
 			t.Fatalf("page action prompt missing %q: %s", want, prompt)
 		}
 	}
-	tool := pageActionTool(actions)
+	tool := pageActionTool()
 	required := tool.InputSchema["required"].([]string)
 	if len(required) != 1 || required[0] != "name" {
 		t.Fatalf("page action required = %#v", required)

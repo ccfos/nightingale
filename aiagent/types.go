@@ -73,6 +73,12 @@ type AgentConfig struct {
 	// 仅交互式 chat 在最终答案末尾追加"下一步建议"；workflow/事件路径开启会污染结构化输出，默认 false。
 	GuidedFollowup bool `json:"guided_followup,omitempty"`
 
+	// SystemInstructions are caller instructions placed in the system prompt
+	// right after the built-in agent prompt. They must not change from one turn
+	// to the next: anything per-turn belongs in the user message, or every turn
+	// misses the provider's prompt cache from this point on.
+	SystemInstructions string `json:"-"`
+
 	// 可选能力
 	Skills *SkillConfig `json:"skills,omitempty"`
 	Stream bool         `json:"stream,omitempty"`
