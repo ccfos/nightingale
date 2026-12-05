@@ -18,10 +18,17 @@ import (
 )
 
 func NewPromClient(ctx *ctx.Context) *PromClientMap {
+	return NewPromClientOfEngine(ctx, "")
+}
+
+// NewPromClientOfEngine 额外记录本进程所属的告警引擎集群：非 center 进程上，
+// 关联其他引擎集群的数据源不使用 internal_addr，改用中心 URL（见 loadFromDatabase）。
+func NewPromClientOfEngine(ctx *ctx.Context, engineName string) *PromClientMap {
 	pc := &PromClientMap{
 		ReaderClients: make(map[int64]prom.API),
 		WriterClients: make(map[int64]prom.WriterType),
 		ctx:           ctx,
+		engineName:    engineName,
 	}
 	pc.InitReader()
 	return pc
@@ -105,8 +112,9 @@ func (pc *PromClientMap) loadFromDatabase() {
 			TLS:                 ds.HTTPJson.TLS,
 		}
 
-		if internalAddr != "" && !pc.ctx.IsCenter {
-			// internal addr is set, use internal addr when edge mode
+		if internalAddr != "" && !pc.ctx.IsCenter && !models.DatasourceOfOtherEngine(pc.engineName, ds.ClusterName) {
+			// internal addr is set, use internal addr when edge mode.
+			// 关联其他引擎集群的数据源是被本引擎的规则跨机房查询的，它的内网地址通常不通，继续用中心 URL
 			po.Url = internalAddr
 		}
 
