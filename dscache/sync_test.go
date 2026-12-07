@@ -6,6 +6,8 @@ import (
 	"github.com/ccfos/nightingale/v6/datasource"
 	lokikit "github.com/ccfos/nightingale/v6/dskit/loki"
 	"github.com/ccfos/nightingale/v6/models"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestLokiN9eToDatasourceInfoMergesSettingsJson(t *testing.T) {
@@ -61,4 +63,50 @@ func TestLokiN9eToDatasourceInfoDoesNotInventMaxQueryRows(t *testing.T) {
 	if _, exists := ds.Settings["loki.max_query_rows"]; exists {
 		t.Fatalf("loki.max_query_rows should not be invented by dscache conversion")
 	}
+}
+
+func TestFilterDatasourcesOfEngineKeepsRequiredOtherEngineDatasources(t *testing.T) {
+	items := []models.Datasource{
+		{Id: 1, ClusterName: "edge-b"},
+		{Id: 2, ClusterName: "edge-a"},
+		{Id: 3, ClusterName: ""},
+		{Id: 4, ClusterName: "edge-c"},
+	}
+
+	got := filterDatasourcesOfEngine(items, "edge-b", map[int64]struct{}{2: {}})
+
+	var ids []int64
+	for _, it := range got {
+		ids = append(ids, it.Id)
+	}
+	require.Equal(t, []int64{1, 2, 3}, ids)
+}
+
+func TestFilterDatasourcesOfEngineWithoutRequiredDatasources(t *testing.T) {
+	items := []models.Datasource{
+		{Id: 1, ClusterName: "edge-b"},
+		{Id: 2, ClusterName: "edge-a"},
+	}
+
+	got := filterDatasourcesOfEngine(items, "edge-b", RequiredDatasourceIds())
+
+	require.Len(t, got, 1)
+	require.Equal(t, int64(1), got[0].Id)
+}
+
+func TestRequiredDatasourceIdsUsesRegisteredFunc(t *testing.T) {
+	original := requiredDatasourceIdsFunc.Load()
+	t.Cleanup(func() {
+		if fn, ok := original.(func() map[int64]struct{}); ok {
+			SetRequiredDatasourceIdsFunc(fn)
+		} else {
+			SetRequiredDatasourceIdsFunc(nil)
+		}
+	})
+
+	SetRequiredDatasourceIdsFunc(func() map[int64]struct{} { return map[int64]struct{}{7: {}} })
+	require.Equal(t, map[int64]struct{}{7: {}}, RequiredDatasourceIds())
+
+	SetRequiredDatasourceIdsFunc(nil)
+	require.Nil(t, RequiredDatasourceIds())
 }

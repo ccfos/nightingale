@@ -35,7 +35,25 @@ var (
 	// engineName 保存当前进程所属告警引擎集群名；edge 模式下用于过滤掉不属于本集群的数据源，
 	// 避免对无关数据源做 InitClient 而产生连接报错（issue #3159）。center 不参与过滤。
 	engineName string
+
+	// requiredDatasourceIdsFunc 返回本引擎集群执行的规则需要查询的数据源 ID，由上层注册（见 SetRequiredDatasourceIdsFunc）。
+	requiredDatasourceIdsFunc atomic.Value
 )
+
+// SetRequiredDatasourceIdsFunc 注册本引擎集群执行的规则需要查询的数据源 ID。
+// edge 模式下，这些数据源即使关联在其他引擎集群上也会被加载，读取时使用中心地址而不是内网地址。
+func SetRequiredDatasourceIdsFunc(fn func() map[int64]struct{}) {
+	requiredDatasourceIdsFunc.Store(fn)
+}
+
+// RequiredDatasourceIds 返回已注册函数算出的数据源 ID，未注册时返回 nil。
+func RequiredDatasourceIds() map[int64]struct{} {
+	fn, _ := requiredDatasourceIdsFunc.Load().(func() map[int64]struct{})
+	if fn == nil {
+		return nil
+	}
+	return fn()
+}
 
 func Init(ctx *ctx.Context, fromAPI bool, engineNameArg string) {
 	engineName = engineNameArg
@@ -114,16 +132,8 @@ func getDatasourcesFromDBLoop(ctx *ctx.Context, fromAPI bool) {
 			}
 
 			// edge 模式下跳过不属于本引擎集群的数据源，避免无意义的 InitClient（issue #3159）。
-			// ClusterName 为空保持兼容，仍走 InitClient。
 			if !ctx.IsCenter && engineName != "" {
-				filtered := items[:0]
-				for _, it := range items {
-					if it.ClusterName != "" && it.ClusterName != engineName {
-						continue
-					}
-					filtered = append(filtered, it)
-				}
-				items = filtered
+				items = filterDatasourcesOfEngine(items, engineName, RequiredDatasourceIds())
 			}
 
 			var dss []datasource.DatasourceInfo
@@ -134,6 +144,7 @@ func getDatasourcesFromDBLoop(ctx *ctx.Context, fromAPI bool) {
 					Id:             item.Id,
 					Name:           item.Name,
 					Description:    item.Description,
+					ClusterName:    item.ClusterName,
 					Category:       item.Category,
 					PluginId:       item.PluginId,
 					Type:           item.PluginType,
@@ -270,7 +281,8 @@ func PutDatasources(items []datasource.DatasourceInfo, isCenter bool) {
 			continue
 		}
 
-		applyReadAddr(ds, item.Id, isCenter)
+		// 关联其他引擎集群的数据源是被本引擎的规则跨机房查询的，它的内网地址通常不通，和 center 一样用中心地址
+		applyReadAddr(ds, item.Id, isCenter || models.DatasourceOfOtherEngine(engineName, item.ClusterName))
 
 		err = ds.Validate(context.Background())
 		if err != nil {
@@ -313,18 +325,34 @@ func PutDatasources(items []datasource.DatasourceInfo, isCenter bool) {
 	// logger.Debugf("get plugin by type success Ids:%v", ids)
 }
 
+// filterDatasourcesOfEngine 保留关联 engine 或未关联集群的数据源（ClusterName 为空保持兼容，仍走 InitClient），
+// 以及 required 中的其他集群数据源（本引擎的规则需要跨机房查询它们）。会复用 items 的底层数组。
+func filterDatasourcesOfEngine(items []models.Datasource, engine string, required map[int64]struct{}) []models.Datasource {
+	filtered := items[:0]
+	for _, it := range items {
+		if models.DatasourceOfOtherEngine(engine, it.ClusterName) {
+			if _, has := required[it.Id]; !has {
+				continue
+			}
+		}
+		filtered = append(filtered, it)
+	}
+	return filtered
+}
+
 // applyReadAddr asks each ReadAddrApplier to pick its effective read address for this process.
+// useCenterAddr is true on center, and for datasources of other engine clusters on edge.
 // Logs at Debug: PutDatasources runs every ~2s; Info would flood the edge process log.
-func applyReadAddr(ds datasource.Datasource, dsId int64, isCenter bool) {
+func applyReadAddr(ds datasource.Datasource, dsId int64, useCenterAddr bool) {
 	a, ok := ds.(datasource.ReadAddrApplier)
 	if !ok {
 		return
 	}
-	if a.ApplyReadAddr(isCenter) {
+	if a.ApplyReadAddr(useCenterAddr) {
 		logger.Debugf("datasource use local read addr, datasource_id=%d", dsId)
 		return
 	}
-	if !isCenter {
+	if !useCenterAddr {
 		logger.Debugf("datasource local read addr empty, fallback to addr, datasource_id=%d", dsId)
 	}
 }
