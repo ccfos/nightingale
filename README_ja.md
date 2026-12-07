@@ -33,7 +33,7 @@ Nightingale は、アラートルール、イベント処理、通知のルー�
 
 **セルフホスト · Apache-2.0 · AI エージェント内蔵 · MCP サーバー**
 
-![Nightingale は Prometheus、VictoriaMetrics、Elasticsearch、Loki、ClickHouse、PostgreSQL にクエリを実行し、アラートルールを評価し、イベントを処理して、Slack、PagerDuty、Discord、Email、Telegram、Jira に通知をルーティングします。エンジンには AI エージェントと MCP サーバーが含まれています。](doc/img/readme/architecture-overseas.svg)
+![Nightingale は Prometheus、VictoriaMetrics、Elasticsearch、Loki、ClickHouse、PostgreSQL にクエリを実行し、アラートルールを評価し、イベントを処理して、Flashduty、Slack、PagerDuty、Discord、Email、Telegram、Jira に通知をルーティングします。エンジンには AI エージェントと MCP サーバーが含まれています。](doc/img/readme/architecture-overseas.svg)
 
 ## なぜ Nightingale なのか？
 

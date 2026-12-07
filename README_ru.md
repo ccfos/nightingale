@@ -33,7 +33,7 @@ Nightingale объединяет правила алертинга, обрабо
 
 **Self-hosted · Apache-2.0 · Встроенный ИИ-агент · MCP-сервер**
 
-![Nightingale выполняет запросы к Prometheus, VictoriaMetrics, Elasticsearch, Loki, ClickHouse и PostgreSQL, вычисляет правила алертинга, обрабатывает события и направляет уведомления в Slack, PagerDuty, Discord, Email, Telegram и Jira. В движок встроены ИИ-агент и MCP-сервер.](doc/img/readme/architecture-overseas.svg)
+![Nightingale выполняет запросы к Prometheus, VictoriaMetrics, Elasticsearch, Loki, ClickHouse и PostgreSQL, вычисляет правила алертинга, обрабатывает события и направляет уведомления в Flashduty, Slack, PagerDuty, Discord, Email, Telegram и Jira. В движок встроены ИИ-агент и MCP-сервер.](doc/img/readme/architecture-overseas.svg)
 
 ## Почему Nightingale?
 
