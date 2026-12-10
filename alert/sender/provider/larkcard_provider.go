@@ -36,12 +36,12 @@ func (p *LarkCardProvider) Notify(ctx context.Context, req *NotifyRequest) *Noti
 		appSecret = strings.TrimSpace(req.Config.RequestConfig.FeishuRequestConfig.AppSecret)
 	}
 	if imageBase64 != "" && appID != "" && appSecret != "" {
-		token, err := getLarkTenantAccessToken(ctx, req.HttpClient, appID, appSecret)
+		token, err := GetLarkTenantAccessToken(ctx, req.HttpClient, appID, appSecret)
 		if err != nil {
 			logger.Warningf("get lark tenant access token failed: %s", err.Error())
 		}
 		if token != "" {
-			imageKey, err := uploadLarkImage(ctx, req.HttpClient, token, imageBase64)
+			imageKey, err := UploadLarkImage(ctx, req.HttpClient, token, imageBase64)
 			if err != nil {
 				logger.Warningf("upload lark image failed: %s", err.Error())
 			}
@@ -59,10 +59,10 @@ func (p *LarkCardProvider) Notify(ctx context.Context, req *NotifyRequest) *Noti
 	return &NotifyResult{Target: getNotifyTarget(req.CustomParams, req.Sendtos), Response: resp, Err: err}
 }
 
-func getLarkTenantAccessToken(ctx context.Context, client *http.Client, appID, appSecret string) (string, error) {
+func GetLarkTenantAccessToken(ctx context.Context, client *http.Client, appID, appSecret string) (string, error) {
 	return getOpenPlatformTenantAccessToken(ctx, client, appID, appSecret, larkAppTokenURL)
 }
 
-func uploadLarkImage(ctx context.Context, client *http.Client, token, imageBase64 string) (string, error) {
+func UploadLarkImage(ctx context.Context, client *http.Client, token, imageBase64 string) (string, error) {
 	return uploadOpenPlatformImage(ctx, client, token, imageBase64, larkImageURL)
 }

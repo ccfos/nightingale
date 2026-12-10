@@ -32,11 +32,11 @@ func (p *FeishuCardProvider) Notify(ctx context.Context, req *NotifyRequest) *No
 		appSecret = strings.TrimSpace(appConfig.AppSecret)
 	}
 	if imageBase64 != "" && appID != "" && appSecret != "" {
-		token, err := getFeishuTenantAccessToken(ctx, req.HttpClient, appID, appSecret)
+		token, err := GetFeishuCardTenantAccessToken(ctx, req.HttpClient, appID, appSecret)
 		if err != nil {
 			logger.Warningf("get feishu tenant access token failed: %s", err.Error())
 		} else {
-			imageKey, err := uploadFeishuImage(ctx, req.HttpClient, token, imageBase64)
+			imageKey, err := UploadFeishuCardImage(ctx, req.HttpClient, token, imageBase64)
 			if err != nil {
 				logger.Warningf("upload feishu image failed: %s", err.Error())
 			} else {
@@ -53,10 +53,10 @@ func (p *FeishuCardProvider) Notify(ctx context.Context, req *NotifyRequest) *No
 	return &NotifyResult{Target: getNotifyTarget(req.CustomParams, req.Sendtos), Response: resp, Err: err}
 }
 
-func getFeishuTenantAccessToken(ctx context.Context, client *http.Client, appID, appSecret string) (string, error) {
+func GetFeishuCardTenantAccessToken(ctx context.Context, client *http.Client, appID, appSecret string) (string, error) {
 	return getOpenPlatformTenantAccessToken(ctx, client, appID, appSecret, feishuAppTokenURL)
 }
 
-func uploadFeishuImage(ctx context.Context, client *http.Client, token, imageBase64 string) (string, error) {
+func UploadFeishuCardImage(ctx context.Context, client *http.Client, token, imageBase64 string) (string, error) {
 	return uploadOpenPlatformImage(ctx, client, token, imageBase64, feishuImageURL)
 }
