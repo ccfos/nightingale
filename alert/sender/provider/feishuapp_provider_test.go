@@ -61,9 +61,6 @@ func TestFeishuAppProviderNotify(t *testing.T) {
 		Config: cfg,
 		Events: []*models.AlertCurEvent{{
 			Hash: "hash-test",
-			ShotImageBase64: map[string]string{
-				"shot_1": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-			},
 		}},
 		TplContent: map[string]interface{}{
 			"title":   "Test Title",

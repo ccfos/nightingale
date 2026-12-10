@@ -1,33 +1,22 @@
 package provider
 
 // TODO(dingtalkapp): 钉钉应用本次不上线。本文件中的 DingtalkAppProvider 类型及其方法、buildDingtalkAppTplData
-// 已被注释（见下方 /* ... */ 包裹段），只保留 GetAccessToken/UploadMedia/pickImageBase64/getMapString
-// 等共享工具函数——dingtalk/wecom/feishu 等 Provider 仍会使用这些工具函数。上线时去掉下面的 /* 和 */ 即可恢复。
+// 已被注释（见下方 /* ... */ 包裹段），只保留 getMapString
+// 等共享工具函数。重新启用应用通知时，图片增强和 GetAccessToken 鉴权需放在 n9e-plus Provider 中。
 
 import (
-	"bytes"
-	"context"
-	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"mime/multipart"
-	"net/http"
-	"net/url"
 	"strings"
 	// TODO(dingtalkapp): time 仅在已注释的 DingtalkAppProvider 方法中使用，上线时一并恢复。
 	// "time"
 
 	"github.com/ccfos/nightingale/v6/models"
-	"github.com/toolkits/pkg/logger"
 )
 
 var (
-	dingtalkAppAccessTokenURL   = "https://api.dingtalk.com/v1.0/oauth2/accessToken"
 	dingtalkAppUserByMobileURL  = "https://oapi.dingtalk.com/topapi/v2/user/getbymobile"
 	dingtalkScenarioGroupGetURL = "https://oapi.dingtalk.com/topapi/im/chat/scenegroup/get"
-	dingtalkAppMediaUploadURL   = "https://oapi.dingtalk.com/media/upload"
 	dingtalkRobotBatchSendURL   = "https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend"
 	dingtalkRobotGroupSendURL   = "https://api.dingtalk.com/v1.0/robot/groupMessages/send"
 )
@@ -147,15 +136,7 @@ func (p *DingtalkAppProvider) Notify(ctx context.Context, req *NotifyRequest) *N
 	if content == "" {
 		content = "-"
 	}
-	imageMediaID := ""
-	imageBase64 := pickImageBase64(req.Events)
-	if imageBase64 != "" {
-		var uploadErr error
-		imageMediaID, uploadErr = UploadMedia(ctx, req.HttpClient, accessToken, "image", imageBase64)
-		if uploadErr != nil {
-			logger.Errorf("dingtalkapp upload image failed: %v", uploadErr)
-		}
-	}
+	imageMediaID := req.CustomParams["shot_image_key"]
 
 	parts := make([]string, 0, 2)
 	targets := make([]string, 0, len(userIDs)+len(groupIDs))
@@ -228,126 +209,6 @@ func (p *DingtalkAppProvider) Notify(ctx context.Context, req *NotifyRequest) *N
 	}
 }
 */
-
-func UploadMedia(ctx context.Context, client *http.Client, accessToken, mediaType, imageBase64 string) (string, error) {
-	if client == nil {
-		return "", errors.New("http client not found")
-	}
-	if accessToken == "" {
-		return "", errors.New("access token cannot be empty")
-	}
-	if mediaType == "" {
-		mediaType = "image"
-	}
-	if imageBase64 == "" {
-		return "", errors.New("image base64 cannot be empty")
-	}
-	decoded, err := decodeBase64Payload(imageBase64)
-	if err != nil {
-		return "", fmt.Errorf("decode image base64 failed: %w", err)
-	}
-	if len(decoded) == 0 {
-		return "", errors.New("decoded image content cannot be empty")
-	}
-
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	if err = writer.WriteField("type", mediaType); err != nil {
-		return "", fmt.Errorf("write media type failed: %w", err)
-	}
-	part, err := writer.CreateFormFile("media", defaultMediaFileName(mediaType))
-	if err != nil {
-		return "", fmt.Errorf("create form file failed: %w", err)
-	}
-	if _, err = part.Write(decoded); err != nil {
-		return "", fmt.Errorf("write image content failed: %w", err)
-	}
-	if err = writer.Close(); err != nil {
-		return "", fmt.Errorf("close multipart writer failed: %w", err)
-	}
-
-	uploadURL := fmt.Sprintf("%s?access_token=%s", dingtalkAppMediaUploadURL, url.QueryEscape(accessToken))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uploadURL, &body)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", writer.FormDataContentType())
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	bs, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", err
-	}
-	var out struct {
-		ErrCode json.RawMessage `json:"errcode"`
-		ErrMsg  string          `json:"errmsg"`
-		MediaID string          `json:"media_id"`
-	}
-	if err = json.Unmarshal(bs, &out); err != nil {
-		return "", fmt.Errorf("parse dingtalk upload media response failed: %w, body: %s", err, string(bs))
-	}
-	if code := normalizedDingtalkCode(out.ErrCode); code != "" && code != "0" {
-		return "", fmt.Errorf("dingtalk upload media failed: code=%s message=%s", code, out.ErrMsg)
-	}
-	if strings.TrimSpace(out.MediaID) == "" {
-		return "", fmt.Errorf("dingtalk upload media got empty media_id, body: %s", string(bs))
-	}
-	logger.Infof("dingtalkapp upload media success: media_id=%s", out.MediaID)
-	return strings.TrimSpace(out.MediaID), nil
-}
-
-// GetAccessToken 获取钉钉应用 access_token。
-func GetAccessToken(ctx context.Context, client *http.Client, appKey, appSecret string) (string, error) {
-	if client == nil {
-		return "", errors.New("http client not found")
-	}
-	if appKey == "" {
-		return "", errors.New("app key cannot be empty")
-	}
-	if appSecret == "" {
-		return "", errors.New("app secret cannot be empty")
-	}
-
-	reqBody, err := json.Marshal(map[string]string{
-		"appKey":    appKey,
-		"appSecret": appSecret,
-	})
-	if err != nil {
-		return "", fmt.Errorf("marshal dingtalk gettoken request failed: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, dingtalkAppAccessTokenURL, bytes.NewReader(reqBody))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	respBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", err
-	}
-
-	var result struct {
-		AccessToken string `json:"accessToken"`
-	}
-	if err = json.Unmarshal(respBytes, &result); err != nil {
-		return "", fmt.Errorf("parse dingtalk gettoken response failed: %w, body: %s", err, string(respBytes))
-	}
-	if result.AccessToken == "" {
-		return "", fmt.Errorf("dingtalk gettoken failed or accessToken is empty, body: %s", string(respBytes))
-	}
-	logger.Infof("dingtalkapp get access token success")
-	return result.AccessToken, nil
-}
 
 // TODO(dingtalkapp): 钉钉应用本次不上线，场景群查询 + GetUserIDByMobile + buildRobot* + sendRobot* 一起注释；上线时去掉 /* 和 */。
 /*
@@ -661,14 +522,6 @@ func (p *DingtalkAppProvider) sendAppMessage(ctx context.Context, client *http.C
 }
 */
 
-func decodeBase64Payload(payload string) ([]byte, error) {
-	data := strings.TrimSpace(payload)
-	if idx := strings.Index(data, ","); idx >= 0 && strings.Contains(data[:idx], ";base64") {
-		data = data[idx+1:]
-	}
-	return base64.StdEncoding.DecodeString(data)
-}
-
 func normalizedDingtalkCode(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
@@ -676,38 +529,9 @@ func normalizedDingtalkCode(raw json.RawMessage) string {
 	return strings.Trim(strings.TrimSpace(string(raw)), "\"")
 }
 
-func defaultMediaFileName(mediaType string) string {
-	switch strings.ToLower(strings.TrimSpace(mediaType)) {
-	case "image":
-		return "image.png"
-	case "voice":
-		return "voice.amr"
-	case "file":
-		return "file.bin"
-	default:
-		return "media.bin"
-	}
-}
-
 func isPhoneContactKey(contactKey string) bool {
 	key := strings.ToLower(strings.TrimSpace(contactKey))
 	return key == models.Phone || strings.Contains(key, "phone") || strings.Contains(key, "mobile")
-}
-
-func pickImageBase64(events []*models.AlertCurEvent) string {
-	// 优先从事件注解中提取图片字段。
-	for _, evt := range events {
-		if evt == nil {
-			continue
-		}
-		for _, image := range evt.ShotImageBase64 {
-			if v := strings.TrimSpace(image); v != "" {
-				return v
-			}
-		}
-	}
-
-	return ""
 }
 
 func getMapString(m map[string]interface{}, key string) string {
@@ -745,4 +569,3 @@ func buildDingtalkAppTplData(req *NotifyRequest, userIDs, groupIDs []string) map
 	return data
 }
 */
-
