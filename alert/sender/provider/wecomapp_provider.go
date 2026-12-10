@@ -78,38 +78,58 @@ func (p *WecomAppProvider) Notify(ctx context.Context, req *NotifyRequest) *Noti
 	}
 
 	userIDs := make([]string, 0, len(req.Sendtos))
+	seenSendtos := make(map[string]struct{}, len(req.Sendtos))
+	seenUserIDs := make(map[string]struct{}, len(req.Sendtos))
+	var resolveErrs []error
 	for _, sendto := range req.Sendtos {
 		s := strings.TrimSpace(sendto)
 		if s == "" {
 			continue
 		}
-
-		if isPhoneContactKey(contactKey) {
-			uid, e := p.getUserIDByMobile(ctx, req.HttpClient, token, s)
-			if e != nil {
-				return &NotifyResult{
-					Target:   getNotifyTarget(req.CustomParams, req.Sendtos),
-					Response: "",
-					Err:      fmt.Errorf("wecom get userid by mobile: %w", e),
-				}
-			}
-			userIDs = append(userIDs, uid)
-		} else if isEmailContactKey(contactKey) {
-			uid, e := p.getUserIDByEmail(ctx, req.HttpClient, token, s)
-			if e != nil {
-				return &NotifyResult{
-					Target:   getNotifyTarget(req.CustomParams, req.Sendtos),
-					Response: "get userid by email failed: " + e.Error(),
-					Err:      fmt.Errorf("wecom get userid by email: %w", e),
-				}
-			}
-			userIDs = append(userIDs, uid)
-		} else {
-			userIDs = append(userIDs, s)
+		if _, dup := seenSendtos[s]; dup {
+			continue
 		}
+		seenSendtos[s] = struct{}{}
+
+		var uid string
+		if isPhoneContactKey(contactKey) {
+			var e error
+			uid, e = p.getUserIDByMobile(ctx, req.HttpClient, token, s)
+			if e != nil {
+				err := fmt.Errorf("wecom get userid by mobile (%s): %w", s, e)
+				logger.Warningf("%v", err)
+				resolveErrs = append(resolveErrs, err)
+				continue
+			}
+		} else if isEmailContactKey(contactKey) {
+			var e error
+			uid, e = p.getUserIDByEmail(ctx, req.HttpClient, token, s)
+			if e != nil {
+				err := fmt.Errorf("wecom get userid by email (%s): %w", s, e)
+				logger.Warningf("%v", err)
+				resolveErrs = append(resolveErrs, err)
+				continue
+			}
+		} else {
+			uid = s
+		}
+
+		if _, dup := seenUserIDs[uid]; dup {
+			continue
+		}
+		seenUserIDs[uid] = struct{}{}
+		userIDs = append(userIDs, uid)
 	}
 
 	if len(userIDs) == 0 {
+		if len(resolveErrs) > 0 {
+			joinedErr := errors.Join(resolveErrs...)
+			return &NotifyResult{
+				Target:   getNotifyTarget(req.CustomParams, req.Sendtos),
+				Response: joinedErr.Error(),
+				Err:      joinedErr,
+			}
+		}
 		return &NotifyResult{
 			Target:   getNotifyTarget(req.CustomParams, req.Sendtos),
 			Response: "no valid wecom target found",
@@ -132,16 +152,22 @@ func (p *WecomAppProvider) Notify(ctx context.Context, req *NotifyRequest) *Noti
 	markdown := buildWecomMarkdownContent(title, content)
 
 	targets := make([]string, 0, len(userIDs))
-	resps := make([]string, 0, 1)
+	resps := make([]string, 0, 2)
 
 	if len(userIDs) > 0 {
 		targets = append(targets, userIDs...)
 		touser := strings.Join(userIDs, "|")
 		resp, sendErr := p.sendMarkdownToUsers(ctx, req.HttpClient, appConfig, token, touser, markdown)
 		if sendErr != nil {
+			if len(resolveErrs) > 0 {
+				sendErr = errors.Join(append([]error{sendErr}, resolveErrs...)...)
+			}
 			return &NotifyResult{Target: strings.Join(targets, ","), Response: resp, Err: sendErr}
 		}
 		resps = append(resps, "user:"+resp)
+	}
+	if len(resolveErrs) > 0 {
+		resps = append(resps, "resolve_failed:"+errors.Join(resolveErrs...).Error())
 	}
 	return &NotifyResult{Target: strings.Join(targets, ","), Response: strings.Join(resps, "; "), Err: nil}
 }
@@ -207,7 +233,7 @@ func (p *WecomAppProvider) getAccessToken(ctx context.Context, client *http.Clie
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			lastErr = err
+			lastErr = sanitizeWecomURLError(err)
 			time.Sleep(time.Duration(cfg.RetrySleep) * time.Millisecond)
 			continue
 		}
@@ -218,7 +244,6 @@ func (p *WecomAppProvider) getAccessToken(ctx context.Context, client *http.Clie
 			time.Sleep(time.Duration(cfg.RetrySleep) * time.Millisecond)
 			continue
 		}
-		logger.Infof("wecom gettoken response: %s", string(bs))
 		var out struct {
 			ErrCode     int    `json:"errcode"`
 			ErrMsg      string `json:"errmsg"`
@@ -229,6 +254,7 @@ func (p *WecomAppProvider) getAccessToken(ctx context.Context, client *http.Clie
 			time.Sleep(time.Duration(cfg.RetrySleep) * time.Millisecond)
 			continue
 		}
+		logger.Debugf("wecom gettoken response: errcode=%d errmsg=%s", out.ErrCode, out.ErrMsg)
 		if out.ErrCode != 0 || out.AccessToken == "" {
 			lastErr = fmt.Errorf("wecom gettoken failed: errcode=%d errmsg=%s", out.ErrCode, out.ErrMsg)
 			time.Sleep(time.Duration(cfg.RetrySleep) * time.Millisecond)
@@ -261,7 +287,7 @@ func (p *WecomAppProvider) getUserIDByMobile(ctx context.Context, client *http.C
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", sanitizeWecomURLError(err)
 	}
 	defer resp.Body.Close()
 	bs, err := io.ReadAll(resp.Body)
@@ -308,7 +334,7 @@ func (p *WecomAppProvider) getUserIDByEmail(ctx context.Context, client *http.Cl
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", sanitizeWecomURLError(err)
 	}
 	defer resp.Body.Close()
 	bs, err := io.ReadAll(resp.Body)
@@ -366,7 +392,7 @@ func (p *WecomAppProvider) postWecomAPI(ctx context.Context, client *http.Client
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := client.Do(req)
 		if err != nil {
-			lastErr = err
+			lastErr = sanitizeWecomURLError(err)
 			time.Sleep(time.Duration(cfg.RetrySleep) * time.Millisecond)
 			continue
 		}
@@ -403,4 +429,29 @@ func (p *WecomAppProvider) postWecomAPI(ctx context.Context, client *http.Client
 		lastErr = errors.New("wecom api failed after retries")
 	}
 	return lastBody, lastErr
+}
+
+func sanitizeWecomURLError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return err
+	}
+	sanitized := *urlErr
+	if parsed, parseErr := url.Parse(urlErr.URL); parseErr == nil {
+		q := parsed.Query()
+		if q.Has("corpsecret") {
+			q.Set("corpsecret", "REDACTED")
+		}
+		if q.Has("access_token") {
+			q.Set("access_token", "REDACTED")
+		}
+		parsed.RawQuery = q.Encode()
+		sanitized.URL = parsed.String()
+	} else if idx := strings.IndexByte(urlErr.URL, '?'); idx >= 0 {
+		sanitized.URL = urlErr.URL[:idx]
+	}
+	return &sanitized
 }
