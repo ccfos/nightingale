@@ -358,7 +358,6 @@ func sendToNotifyChannel(ctx *ctx.Context, userCache *memsto.UserCacheType, user
 		if notifyChannel.RequestConfig == nil || notifyChannel.RequestConfig.HTTPRequestConfig == nil {
 			return "", fmt.Errorf("http request config is nil")
 		}
-		nc.Request = provider.PrepareNotifyRequest(ctx.Ctx, nc.Provider, nc.Request)
 		sendtos := nc.Request.Sendtos
 		batches := [][]string{sendtos}
 		if !dispatch.NeedBatchContacts(notifyChannel.RequestConfig.HTTPRequestConfig) && len(sendtos) > 0 {

@@ -12,11 +12,19 @@ import (
 
 // 获取飞书基础应用通知和群查询所需的 tenant access token。
 func getFeishuTenantAccessToken(ctx context.Context, client *http.Client, appID, appSecret string) (string, error) {
+	return getOpenPlatformTenantAccessToken(ctx, client, appID, appSecret, feishuAppTokenURL)
+}
+
+func GetLarkTenantAccessToken(ctx context.Context, client *http.Client, appID, appSecret string) (string, error) {
+	return getOpenPlatformTenantAccessToken(ctx, client, appID, appSecret, "https://open.larksuite.com/open-apis/auth/v3/tenant_access_token/internal")
+}
+
+func getOpenPlatformTenantAccessToken(ctx context.Context, client *http.Client, appID, appSecret, tokenURL string) (string, error) {
 	if client == nil {
 		return "", errors.New("http client not found")
 	}
 	body, _ := json.Marshal(map[string]string{"app_id": appID, "app_secret": appSecret})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, feishuAppTokenURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}

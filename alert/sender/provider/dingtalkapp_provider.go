@@ -1,8 +1,7 @@
 package provider
 
 // TODO(dingtalkapp): 钉钉应用本次不上线。本文件中的 DingtalkAppProvider 类型及其方法、buildDingtalkAppTplData
-// 已被注释（见下方 /* ... */ 包裹段），只保留 getMapString
-// 等共享工具函数。重新启用应用通知时，图片增强和 GetAccessToken 鉴权需放在 n9e-plus Provider 中。
+// 已被注释（见下方 /* ... */ 包裹段），保留通用鉴权及共享工具函数。
 
 import (
 	"encoding/json"
@@ -136,7 +135,6 @@ func (p *DingtalkAppProvider) Notify(ctx context.Context, req *NotifyRequest) *N
 	if content == "" {
 		content = "-"
 	}
-	imageMediaID := req.CustomParams["shot_image_key"]
 
 	parts := make([]string, 0, 2)
 	targets := make([]string, 0, len(userIDs)+len(groupIDs))
@@ -155,17 +153,6 @@ func (p *DingtalkAppProvider) Notify(ctx context.Context, req *NotifyRequest) *N
 				Err:      err,
 			}
 		}
-		if imageMediaID != "" {
-			imageResp, imageErr := p.sendRobotOTOImageMessage(ctx, req.HttpClient, appConfig, accessToken, otoRobotCode, userIDs, imageMediaID)
-			if imageErr != nil {
-				return &NotifyResult{
-					Target:   strings.Join(targets, ","),
-					Response: imageResp,
-					Err:      imageErr,
-				}
-			}
-			parts = append(parts, "user_image:"+imageResp)
-		}
 		msgResp, sendErr := p.sendRobotOTOActionCardMessage(ctx, req.HttpClient, appConfig, accessToken, otoRobotCode, userIDs, title, content, req.CustomParams)
 		if sendErr != nil {
 			return &NotifyResult{
@@ -179,17 +166,6 @@ func (p *DingtalkAppProvider) Notify(ctx context.Context, req *NotifyRequest) *N
 	if len(groupIDs) > 0 {
 		// 群聊 robotCode 来源于 dingtalk_group 表（由 Stream 安装事件写入），按 gid 映射。
 		// 映射缺失意味着该群未完成酷应用安装或 RobotCode 为空，发送必然失败，这里直接拦下来。
-		if imageMediaID != "" {
-			imageResp, imageErr := p.sendRobotGroupImageMessage(ctx, req.HttpClient, appConfig, accessToken, req.ImGroupRobotCodes, groupIDs, imageMediaID)
-			if imageErr != nil {
-				return &NotifyResult{
-					Target:   strings.Join(targets, ","),
-					Response: strings.Join(parts, "; "),
-					Err:      imageErr,
-				}
-			}
-			parts = append(parts, "group_image:"+imageResp)
-		}
 		msgResp, sendErr := p.sendRobotGroupActionCardMessage(ctx, req.HttpClient, appConfig, accessToken, req.ImGroupRobotCodes, groupIDs, title, content, req.CustomParams)
 		if sendErr != nil {
 			return &NotifyResult{
@@ -371,19 +347,6 @@ func (p *DingtalkAppProvider) sendRobotOTOActionCardMessage(ctx context.Context,
 	return p.sendRobotMessage(ctx, client, appConfig, accessToken, dingtalkRobotBatchSendURL, payload)
 }
 
-func (p *DingtalkAppProvider) sendRobotOTOImageMessage(ctx context.Context, client *http.Client, appConfig *models.DingtalkAppRequestConfig, accessToken, robotCode string, userIDs []string, mediaID string) (string, error) {
-	if strings.TrimSpace(robotCode) == "" {
-		return "", errors.New("robot_code cannot be empty when sending dingtalk robot oto image")
-	}
-	msgParamBytes, _ := json.Marshal(map[string]string{"mediaId": mediaID})
-	payload := map[string]interface{}{
-		"robotCode": robotCode,
-		"userIds":   userIDs,
-		"msgKey":    "sampleImageMsg",
-		"msgParam":  string(msgParamBytes),
-	}
-	return p.sendRobotMessage(ctx, client, appConfig, accessToken, dingtalkRobotBatchSendURL, payload)
-}
 
 func (p *DingtalkAppProvider) sendRobotGroupActionCardMessage(ctx context.Context, client *http.Client, appConfig *models.DingtalkAppRequestConfig, accessToken string, robotCodes map[string]string, groupIDs []string, title, content string, customParams map[string]string) (string, error) {
 	msgKey, msgParam := p.buildRobotActionCardMessage(title, content, customParams)
@@ -409,29 +372,6 @@ func (p *DingtalkAppProvider) sendRobotGroupActionCardMessage(ctx context.Contex
 	return strings.Join(results, "; "), nil
 }
 
-func (p *DingtalkAppProvider) sendRobotGroupImageMessage(ctx context.Context, client *http.Client, appConfig *models.DingtalkAppRequestConfig, accessToken string, robotCodes map[string]string, groupIDs []string, mediaID string) (string, error) {
-	msgParamBytes, _ := json.Marshal(map[string]string{"mediaId": mediaID})
-	results := make([]string, 0, len(groupIDs))
-	for _, gid := range groupIDs {
-		robotCode := strings.TrimSpace(robotCodes[gid])
-		if robotCode == "" {
-			return strings.Join(results, "; "),
-				fmt.Errorf("dingtalk robot_code missing for open_conversation_id=%s; 请确认酷应用已安装到该群", gid)
-		}
-		payload := map[string]interface{}{
-			"robotCode":          robotCode,
-			"openConversationId": gid,
-			"msgKey":             "sampleImageMsg",
-			"msgParam":           string(msgParamBytes),
-		}
-		resp, err := p.sendRobotMessage(ctx, client, appConfig, accessToken, dingtalkRobotGroupSendURL, payload)
-		if err != nil {
-			return strings.Join(results, "; "), err
-		}
-		results = append(results, resp)
-	}
-	return strings.Join(results, "; "), nil
-}
 
 func (p *DingtalkAppProvider) sendRobotMessage(ctx context.Context, client *http.Client, appConfig *models.DingtalkAppRequestConfig, accessToken, endpoint string, payload map[string]interface{}) (string, error) {
 	return p.sendAppMessage(ctx, client, appConfig, accessToken, endpoint, payload)

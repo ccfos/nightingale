@@ -330,9 +330,6 @@ func (ncc *NotifyChannelCacheType) processNotifyTask(task *NotifyTask) {
 	// 现在只处理 http 类型，flashduty 保持直接发送
 	logger.Debugf("processNotifyTask: task: %+v", task)
 	if task.Request.Config.RequestType == "http" {
-		preparedTask := *task
-		preparedTask.Request = provider.PrepareNotifyRequest(ncc.ctx.Ctx, task.Provider, task.Request)
-		task = &preparedTask
 		if len(task.Request.Sendtos) == 0 || ncc.needBatchContacts(task.Request.Config.RequestConfig.HTTPRequestConfig) {
 			start := time.Now()
 			resut := task.Provider.Notify(ncc.ctx.Ctx, task.Request)

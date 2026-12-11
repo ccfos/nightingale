@@ -58,9 +58,6 @@ func TestDingtalkAppProviderNotify(t *testing.T) {
 		Config: cfg,
 		Events: []*models.AlertCurEvent{{
 			Hash: "hash-test",
-			ShotImageBase64: map[string]string{
-				"shot_1": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAIAAAD/gAIDAAAA80lEQVR4nO3QQQ3AIADAQEA5zhAxxfOwx5ElrYLOs+/4s6UDXjErMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCswKzArMCvwA6d8AZXhrmFoAAAAAElFTkSuQmCC",
-			},
 		}},
 		TplContent: map[string]interface{}{
 			"title":   "test alert",
