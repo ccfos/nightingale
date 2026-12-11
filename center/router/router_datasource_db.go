@@ -28,9 +28,23 @@ var DatasourceDescribeHook DatasourceDescribeHookFunc = func(c *gin.Context, req
 	return nil
 }
 
-func (rt *Router) ShowDatabases(c *gin.Context) {
+// DatasourceMetaAccessHook can deny a metadata read before any plugin call.
+// DatasourceMetaHook still filters individual database or table names after a successful read.
+var DatasourceMetaAccessHook = func(c *gin.Context, request *models.QueryParam) error { return nil }
+
+// BindDatasourceMetaRequest shares category normalization and access checks across the database metadata APIs.
+func BindDatasourceMetaRequest(c *gin.Context) models.QueryParam {
 	var f models.QueryParam
 	ginx.BindJSON(c, &f)
+	f.Cate = models.DatasourceLookupCate(f.Cate)
+	if err := DatasourceMetaAccessHook(c, &f); err != nil {
+		ginx.Bomb(http.StatusForbidden, "%s", err.Error())
+	}
+	return f
+}
+
+func (rt *Router) ShowDatabases(c *gin.Context) {
+	f := BindDatasourceMetaRequest(c)
 
 	plug, exists := dscache.DsCache.Get(f.Cate, f.DatasourceId)
 	if !exists {
@@ -60,8 +74,7 @@ func (rt *Router) ShowDatabases(c *gin.Context) {
 }
 
 func (rt *Router) ShowTables(c *gin.Context) {
-	var f models.QueryParam
-	ginx.BindJSON(c, &f)
+	f := BindDatasourceMetaRequest(c)
 
 	plug, exists := dscache.DsCache.Get(f.Cate, f.DatasourceId)
 	if !exists {
@@ -103,8 +116,7 @@ func (rt *Router) ShowTables(c *gin.Context) {
 }
 
 func (rt *Router) DescribeTable(c *gin.Context) {
-	var f models.QueryParam
-	ginx.BindJSON(c, &f)
+	f := BindDatasourceMetaRequest(c)
 
 	plug, exists := dscache.DsCache.Get(f.Cate, f.DatasourceId)
 	if !exists {

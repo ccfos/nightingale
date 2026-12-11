@@ -42,7 +42,15 @@ import (
 	"github.com/toolkits/pkg/runner"
 )
 
+// ESQueryHandlers lets both API prefixes use the same index access checks.
+type ESQueryHandlers interface {
+	QueryIndices(*gin.Context)
+	QueryFields(*gin.Context)
+	QueryESVariable(*gin.Context)
+}
+
 type Router struct {
+	ESQueryHandlers   ESQueryHandlers
 	HTTP              httpx.Config
 	Center            cconf.Center
 	Ibex              conf.Ibex
@@ -83,6 +91,7 @@ type Router struct {
 	Sandbox *sandbox.Sandbox
 
 	HeartbeatHook         HeartbeatHookFunc
+	NativeProxyPolicy     *NativeProxyPolicy
 	streamBus             aiagent.StreamBus
 	pubsubBus             storage.PubsubBus
 	llmClientCache        *llm.ClientCache
@@ -285,6 +294,10 @@ func (rt *Router) Config(r *gin.Engine) {
 		r.StaticFS("/pub", statikFS)
 	}
 
+	esQueries := rt.ESQueryHandlers
+	if esQueries == nil {
+		esQueries = rt
+	}
 	pagesPrefix := "/api/n9e"
 	pages := r.Group(pagesPrefix)
 	{
@@ -323,9 +336,9 @@ func (rt *Router) Config(r *gin.Engine) {
 			pages.POST("/db-desc-table", rt.DescribeTable)
 
 			// es 专用接口
-			pages.POST("/indices", rt.QueryIndices)
-			pages.POST("/es-variable", rt.QueryESVariable)
-			pages.POST("/fields", rt.QueryFields)
+			pages.POST("/indices", esQueries.QueryIndices)
+			pages.POST("/es-variable", esQueries.QueryESVariable)
+			pages.POST("/fields", esQueries.QueryFields)
 			pages.POST("/log-query", rt.QueryLog)
 			pages.POST("/es-cluster-info", rt.ESClusterInfo)
 
@@ -337,7 +350,7 @@ func (rt *Router) Config(r *gin.Engine) {
 			// proxy 也纳入分享 token 通道：dsProxy 内部按板内集合校验数据源，并只放行
 			// 只读查询路径（见 router_board_share.go isReadOnlyProxyPath），供 ES 面板与
 			// query 类型变量在匿名分享下取数；非 token 请求照常登录鉴权
-			pages.Any("/proxy/:id/*url", rt.boardTokenDetect(), skipIfBoardToken(rt.auth()), rt.dsProxy)
+			pages.Any("/proxy/:id/*url", rt.boardTokenDetect(), skipIfBoardToken(rt.auth()), rt.pageDatasourceProxy)
 			// 仪表盘限时分享：带有效 board 分享 token 的匿名请求可走以下查询接口，
 			// 数据源被收敛到板内引用集合（见 router_board_share.go），其余照常登录鉴权
 			pages.POST("/v2/query-batch", rt.boardTokenDetect(), skipIfBoardToken(rt.auth()), skipIfBoardToken(rt.user()), rt.queryBatchV2)
@@ -371,9 +384,9 @@ func (rt *Router) Config(r *gin.Engine) {
 			pages.POST("/db-desc-table", rt.auth(), rt.user(), rt.DescribeTable)
 
 			// es 专用接口
-			pages.POST("/indices", rt.auth(), rt.user(), rt.QueryIndices)
-			pages.POST("/es-variable", rt.auth(), rt.user(), rt.QueryESVariable)
-			pages.POST("/fields", rt.auth(), rt.user(), rt.QueryFields)
+			pages.POST("/indices", rt.auth(), rt.user(), esQueries.QueryIndices)
+			pages.POST("/es-variable", rt.auth(), rt.user(), esQueries.QueryESVariable)
+			pages.POST("/fields", rt.auth(), rt.user(), esQueries.QueryFields)
 			pages.POST("/log-query", rt.auth(), rt.user(), rt.QueryLog)
 			pages.POST("/es-cluster-info", rt.auth(), rt.user(), rt.ESClusterInfo)
 

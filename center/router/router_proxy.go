@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ccfos/nightingale/v6/pkg/ginx"
 	"github.com/ccfos/nightingale/v6/pkg/logx"
 	"github.com/ccfos/nightingale/v6/pkg/poster"
 	pkgprom "github.com/ccfos/nightingale/v6/pkg/prom"
 	"github.com/ccfos/nightingale/v6/prom"
-	"github.com/ccfos/nightingale/v6/pkg/ginx"
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/common/model"
 	"github.com/toolkits/pkg/logger"
@@ -37,10 +37,44 @@ type BatchQueryForm struct {
 	Queries      []QueryFormItem `json:"queries" binding:"required"`
 }
 
+// NativeProxyPolicy lets an embedder enforce per-datasource rules on signed-in
+// page requests. Shared dashboards and service credentials keep their own policy.
+type NativeProxyPolicy struct {
+	Applies func(int64) bool
+	Proxy   gin.HandlerFunc
+}
+
+func (rt *Router) prepareNativeProxyPolicy(c *gin.Context, id int64) bool {
+	_, shared := boardTokenBid(c)
+	if shared || rt.Center.AnonymousAccess.PromQuerier || rt.NativeProxyPolicy == nil || !rt.NativeProxyPolicy.Applies(id) {
+		return false
+	}
+	// The native page routes historically load only the authenticated username.
+	if _, ok := c.Get("user"); !ok {
+		rt.loadRequestUser(c)
+	}
+	return true
+}
+
+func (rt *Router) pageDatasourceProxy(c *gin.Context) {
+	if rt.prepareNativeProxyPolicy(c, ginx.UrlParamInt64(c, "id")) {
+		rt.NativeProxyPolicy.Proxy(c)
+		return
+	}
+	rt.dsProxy(c)
+}
+
+func (rt *Router) checkPromBatchPermission(c *gin.Context, dsID int64) {
+	rt.checkBoardTokenDsPerm(c, dsID)
+	if rt.prepareNativeProxyPolicy(c, dsID) && !CheckDsPerm(c, dsID, "prometheus", nil) {
+		ginx.Bomb(http.StatusForbidden, "no permission")
+	}
+}
+
 func (rt *Router) promBatchQueryRange(c *gin.Context) {
 	var f BatchQueryForm
 	ginx.Dangerous(c.BindJSON(&f))
-	rt.checkBoardTokenDsPerm(c, f.DatasourceId)
+	rt.checkPromBatchPermission(c, f.DatasourceId)
 
 	lst, err := PromBatchQueryRange(c.Request.Context(), rt.PromClients, f)
 	ginx.NewRender(c).Data(lst, err)
@@ -86,7 +120,7 @@ type InstantFormItem struct {
 func (rt *Router) promBatchQueryInstant(c *gin.Context) {
 	var f BatchInstantForm
 	ginx.Dangerous(c.BindJSON(&f))
-	rt.checkBoardTokenDsPerm(c, f.DatasourceId)
+	rt.checkPromBatchPermission(c, f.DatasourceId)
 
 	lst, err := PromBatchQueryInstant(c.Request.Context(), rt.PromClients, f)
 	ginx.NewRender(c).Data(lst, err)

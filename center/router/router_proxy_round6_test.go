@@ -296,6 +296,62 @@ func TestPromBatchQueryInstant_PreservesQueryOrderAndTimestamp(t *testing.T) {
 	require.Equal(t, []model.Value{&model.Scalar{Value: 1}, &model.Scalar{Value: 2}}, got)
 }
 
+func TestNativeProxyPolicyAppliesToPageQueries(t *testing.T) {
+	const dsID = 42
+	rt := &Router{}
+	user := &models.User{Id: 7}
+	calls := 0
+	rt.NativeProxyPolicy = &NativeProxyPolicy{
+		Applies: func(id int64) bool { return id == dsID },
+		Proxy: func(c *gin.Context) {
+			if c.MustGet("user").(*models.User).Id == 7 {
+				c.Status(http.StatusForbidden)
+				return
+			}
+			calls++
+			c.Status(http.StatusOK)
+		},
+	}
+	old := CheckDsPerm
+	t.Cleanup(func() { CheckDsPerm = old })
+	CheckDsPerm = func(c *gin.Context, id int64, cate string, _ any) bool {
+		return id == dsID && cate == "prometheus" && c.MustGet("user").(*models.User).Id != 7
+	}
+	countQuery := func() (model.Value, pkgprom.Warnings, error) {
+		calls++
+		return &model.Scalar{Value: 1}, nil, nil
+	}
+	fake := &batchRound6PromAPI{
+		query: func(context.Context, string, time.Time) (model.Value, pkgprom.Warnings, error) { return countQuery() },
+		queryRange: func(context.Context, string, pkgprom.Range) (model.Value, pkgprom.Warnings, error) {
+			return countQuery()
+		},
+	}
+	rt.PromClients = &prom.PromClientMap{ReaderClients: map[int64]pkgprom.API{dsID: fake}}
+	g := gin.New()
+	g.Use(aop.Recovery(), func(c *gin.Context) { c.Set("user", user) })
+	g.POST("/api/n9e/proxy/:id/*url", rt.pageDatasourceProxy)
+	g.POST("/api/n9e/query-instant-batch", rt.promBatchQueryInstant)
+	g.POST("/api/n9e/query-range-batch", rt.promBatchQueryRange)
+	for _, p := range []string{"proxy/42/_msearch", "query-instant-batch", "query-range-batch"} {
+		for _, uid := range []int64{7, 9} {
+			user.Id, calls = uid, 0
+			w := httptest.NewRecorder()
+			body := `{"datasource_id":42,"queries":[{"time":10,"start":10,"end":20,"step":5,"query":"up"}]}`
+			req := httptest.NewRequest(http.MethodPost, "/api/n9e/"+p, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			g.ServeHTTP(w, req)
+			if uid == 7 {
+				require.Equal(t, http.StatusForbidden, w.Code, p)
+				require.Zero(t, calls, p)
+			} else {
+				require.Equal(t, http.StatusOK, w.Code, p)
+				require.Equal(t, 1, calls, p)
+			}
+		}
+	}
+}
+
 func TestPromBatchQueries_StopAfterUpstreamFailure(t *testing.T) {
 	cases := []struct {
 		name    string

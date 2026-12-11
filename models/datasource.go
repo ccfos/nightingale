@@ -21,6 +21,11 @@ import (
 	"gorm.io/gorm"
 )
 
+// DatasourceLookupCate returns the plugin key shared by authorization and lookup.
+func DatasourceLookupCate(cate string) string {
+	return strings.TrimSuffix(strings.TrimSpace(cate), ".logging")
+}
+
 type Datasource struct {
 	Id              int64                  `json:"id"`
 	Name            string                 `json:"name"`

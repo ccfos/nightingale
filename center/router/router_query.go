@@ -139,6 +139,7 @@ func QueryLogBatchConcurrently(anonymousAccess bool, ctx *gin.Context, f QueryFr
 	operator := ginUser(ctx)
 
 	for _, q := range f.Queries {
+		q.DsCate = models.DatasourceLookupCate(q.DsCate)
 		if !anonymousAccess && !CheckDsPerm(ctx, q.Did, q.DsCate, q) {
 			return LogResp{}, fmt.Errorf("forbidden")
 		}
@@ -210,6 +211,7 @@ func (rt *Router) QueryLogBatch(c *gin.Context) {
 	dsIds := make([]int64, 0, len(f.Queries))
 	hasDoris := false
 	for i := range f.Queries {
+		f.Queries[i].DsCate = models.DatasourceLookupCate(f.Queries[i].DsCate)
 		dsIds = append(dsIds, f.Queries[i].Did)
 		hasDoris = hasDoris || f.Queries[i].DsCate == "doris"
 	}
@@ -248,6 +250,7 @@ func (rt *Router) QueryLogBatch(c *gin.Context) {
 }
 
 func QueryDataConcurrently(anonymousAccess bool, ctx *gin.Context, f models.QueryParam) ([]models.DataResp, error) {
+	f.Cate = models.DatasourceLookupCate(f.Cate)
 	var resp []models.DataResp
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -328,6 +331,7 @@ func (rt *Router) QueryData(c *gin.Context) {
 
 // QueryLogConcurrently 并发查询日志
 func QueryLogConcurrently(anonymousAccess bool, ctx *gin.Context, f models.QueryParam) (LogResp, error) {
+	f.Cate = models.DatasourceLookupCate(f.Cate)
 	var resp LogResp
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -405,7 +409,7 @@ func (rt *Router) QueryLog(c *gin.Context) {
 
 	var resp []interface{}
 	for _, q := range f.Queries {
-		if !rt.Center.AnonymousAccess.PromQuerier && !CheckDsPerm(c, f.DatasourceId, f.Cate, q) {
+		if !rt.Center.AnonymousAccess.PromQuerier && !CheckDsPerm(c, f.DatasourceId, "elasticsearch", q) {
 			ginx.Bomb(200, "forbidden")
 		}
 

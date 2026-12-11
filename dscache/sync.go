@@ -3,7 +3,6 @@ package dscache
 import (
 	"context"
 	"encoding/base64"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -273,7 +272,7 @@ func PutDatasources(items []datasource.DatasourceInfo, isCenter bool) {
 			logger.Warningf("cluster name is empty, ignore %+v", item)
 			continue
 		}
-		typ := strings.ReplaceAll(item.Type, ".logging", "")
+		typ := models.DatasourceLookupCate(item.Type)
 
 		ds, err := datasource.GetDatasourceByType(typ, item.Settings)
 		if err != nil {

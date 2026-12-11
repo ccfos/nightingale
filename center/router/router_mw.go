@@ -242,23 +242,27 @@ func (rt *Router) User() gin.HandlerFunc {
 
 func (rt *Router) user() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		username := c.MustGet("username").(string)
-
-		user, err := models.UserGetByUsername(rt.Ctx, username)
-		if err != nil {
-			ginx.Bomb(http.StatusUnauthorized, "unauthorized")
-		}
-
-		if user == nil {
-			ginx.Bomb(http.StatusUnauthorized, "unauthorized")
-		}
-
-		c.Set("user", user)
-		c.Set("isadmin", user.IsAdmin())
-		// Update user.LastActiveTime
-		rt.UserCache.SetLastActiveTime(user.Id, time.Now().Unix())
+		rt.loadRequestUser(c)
 		c.Next()
 	}
+}
+
+func (rt *Router) loadRequestUser(c *gin.Context) {
+	username := c.MustGet("username").(string)
+
+	user, err := models.UserGetByUsername(rt.Ctx, username)
+	if err != nil {
+		ginx.Bomb(http.StatusUnauthorized, "unauthorized")
+	}
+
+	if user == nil {
+		ginx.Bomb(http.StatusUnauthorized, "unauthorized")
+	}
+
+	c.Set("user", user)
+	c.Set("isadmin", user.IsAdmin())
+	// Update user.LastActiveTime
+	rt.UserCache.SetLastActiveTime(user.Id, time.Now().Unix())
 }
 
 func (rt *Router) userGroupWrite() gin.HandlerFunc {
