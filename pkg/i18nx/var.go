@@ -316,7 +316,7 @@ var I18N = `{
     "saved view page is blank": "视图页面不能为空",
     "saved view name already exists in this page": "该页面下已存在同名的公开视图",
 
-    "Append tags must not exceed 768 characters in total": "附加标签总长度不能超过 768 个字符",
+    "Append tags plus the rule name must not exceed 768 characters in total": "附加标签与规则名称的总长度不能超过 768 个字符",
 
     "llm test: authentication failed (HTTP %d), please verify your API Key is correct. server response: %s": "LLM 连接测试失败：认证失败（HTTP %d），请检查 API Key 是否正确。服务端返回：%s",
     "llm test: endpoint not found (HTTP 404), please check your API URL (current: %s). for OpenAI-compatible APIs the URL should end with /v1, e.g. https://api.openai.com/v1. server response: %s": "LLM 连接测试失败：接口地址不存在（HTTP 404），请检查 API URL 是否正确（当前：%s）。OpenAI 兼容接口地址通常应以 /v1 结尾，例如 https://api.openai.com/v1。服务端返回：%s",
@@ -645,7 +645,7 @@ var I18N = `{
     "saved view page is blank": "視圖頁面不能為空",
     "saved view name already exists in this page": "該頁面下已存在同名的公開視圖",
 
-    "Append tags must not exceed 768 characters in total": "附加標籤總長度不能超過 768 個字元",
+    "Append tags plus the rule name must not exceed 768 characters in total": "附加標籤與規則名稱的總長度不能超過 768 個字元",
 
     "llm test: authentication failed (HTTP %d), please verify your API Key is correct. server response: %s": "LLM 連接測試失敗：認證失敗（HTTP %d），請檢查 API Key 是否正確。服務端返回：%s",
     "llm test: endpoint not found (HTTP 404), please check your API URL (current: %s). for OpenAI-compatible APIs the URL should end with /v1, e.g. https://api.openai.com/v1. server response: %s": "LLM 連接測試失敗：介面地址不存在（HTTP 404），請檢查 API URL 是否正確（當前：%s）。OpenAI 相容介面地址通常應以 /v1 結尾，例如 https://api.openai.com/v1。服務端返回：%s",
@@ -971,7 +971,7 @@ var I18N = `{
     "saved view page is blank": "ビューページを空にすることはできません",
     "saved view name already exists in this page": "このページには同名の公開ビューが既に存在します",
 
-    "Append tags must not exceed 768 characters in total": "追加タグの合計の長さは 768 文字以内にしてください",
+    "Append tags plus the rule name must not exceed 768 characters in total": "追加タグとルール名の合計の長さは 768 文字以内にしてください",
 
     "llm test: authentication failed (HTTP %d), please verify your API Key is correct. server response: %s": "LLM 接続テスト失敗：認証エラー（HTTP %d）、API Key が正しいか確認してください。サーバーの応答：%s",
     "llm test: endpoint not found (HTTP 404), please check your API URL (current: %s). for OpenAI-compatible APIs the URL should end with /v1, e.g. https://api.openai.com/v1. server response: %s": "LLM 接続テスト失敗：エンドポイントが見つかりません（HTTP 404）、API URL を確認してください（現在：%s）。OpenAI 互換 API の URL は通常 /v1 で終わる必要があります（例：https://api.openai.com/v1）。サーバーの応答：%s",
@@ -1297,7 +1297,7 @@ var I18N = `{
     "saved view page is blank": "Страница вида не может быть пустой",
     "saved view name already exists in this page": "На этой странице уже существует публичный вид с таким названием",
 
-    "Append tags must not exceed 768 characters in total": "Общая длина тегов не должна превышать 768 символов",
+    "Append tags plus the rule name must not exceed 768 characters in total": "Общая длина дополнительных тегов и имени правила не должна превышать 768 символов",
 
     "llm test: authentication failed (HTTP %d), please verify your API Key is correct. server response: %s": "Тест подключения LLM не пройден: ошибка аутентификации (HTTP %d), проверьте правильность API Key. Ответ сервера: %s",
     "llm test: endpoint not found (HTTP 404), please check your API URL (current: %s). for OpenAI-compatible APIs the URL should end with /v1, e.g. https://api.openai.com/v1. server response: %s": "Тест подключения LLM не пройден: эндпоинт не найден (HTTP 404), проверьте API URL (текущий: %s). Для OpenAI-совместимых API URL должен заканчиваться на /v1, например https://api.openai.com/v1. Ответ сервера: %s",

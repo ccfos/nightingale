@@ -580,16 +580,26 @@ func (ar *AlertRule) TableName() string {
 	return "alert_rule"
 }
 
-// AlertRuleAppendTagsMaxLen caps alert_rule.append_tags (all appended tags joined
-// by spaces) below its varchar(1024) column on purpose: each event's tags column
-// (varchar(1024) in alert_cur_event and alert_his_event) holds these tags joined
-// by ",," together with rulename=<name> and the series labels, so a rule that
-// used the whole column would save fine but none of its events could be written.
+// AlertRuleAppendTagsMaxLen caps how much of each event's tags column
+// (varchar(1024) in alert_cur_event and alert_his_event) a rule's own tags take:
+// the appended tags joined by ",," plus ",,rulename=<name>". The other 256
+// characters are left for the series labels; without the cap a rule could save
+// fine and still have none of its events written.
 const AlertRuleAppendTagsMaxLen = 768
 
 // ErrAlertRuleAppendTagsTooLong is also a key in pkg/i18nx: keep the number in
 // step with AlertRuleAppendTagsMaxLen.
-var ErrAlertRuleAppendTagsTooLong = errors.New("Append tags must not exceed 768 characters in total")
+var ErrAlertRuleAppendTagsTooLong = errors.New("Append tags plus the rule name must not exceed 768 characters in total")
+
+// appendTagsEventLen is how many characters the appended tags take in an event's
+// tags, where they are joined by ",," and followed by ",,rulename=<name>".
+// varchar(n) counts characters on both MySQL (utf8mb4) and PostgreSQL.
+func appendTagsEventLen(tags []string, ruleName string) int {
+	if len(tags) == 0 {
+		return 0
+	}
+	return utf8.RuneCountInString(strings.Join(tags, ",,")) + utf8.RuneCountInString(",,rulename="+ruleName)
+}
 
 func (ar *AlertRule) Verify() error {
 	if ar.GroupId < 0 {
@@ -642,11 +652,10 @@ func (ar *AlertRule) Verify() error {
 	// }
 
 	ar.AppendTags = strings.TrimSpace(ar.AppendTags)
-	// varchar(n) counts characters on both MySQL (utf8mb4) and PostgreSQL.
-	if utf8.RuneCountInString(ar.AppendTags) > AlertRuleAppendTagsMaxLen {
+	arr := strings.Fields(ar.AppendTags)
+	if appendTagsEventLen(arr, ar.Name) > AlertRuleAppendTagsMaxLen {
 		return ErrAlertRuleAppendTagsTooLong
 	}
-	arr := strings.Fields(ar.AppendTags)
 	appendTagKeys := make(map[string]struct{})
 	for i := 0; i < len(arr); i++ {
 		if !strings.Contains(arr[i], "=") {
@@ -1173,7 +1182,7 @@ func (ar *AlertRule) UpdateColumn(ctx *ctx.Context, column string, value interfa
 	if column == "append_tags" {
 		if s, ok := value.(string); ok {
 			s = strings.TrimSpace(s)
-			if utf8.RuneCountInString(s) > AlertRuleAppendTagsMaxLen {
+			if appendTagsEventLen(strings.Fields(s), ar.Name) > AlertRuleAppendTagsMaxLen {
 				return ErrAlertRuleAppendTagsTooLong
 			}
 			value = s
