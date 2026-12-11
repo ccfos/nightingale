@@ -298,3 +298,34 @@ func TestAlertRuleVerify_EffectiveTimeFormat(t *testing.T) {
 		})
 	}
 }
+
+func TestAlertRuleVerify_AppendTagsLength(t *testing.T) {
+	limit := models.AlertRuleAppendTagsMaxLen
+	tests := []struct {
+		name       string
+		appendTags string
+		wantErr    bool
+	}{
+		{"at the limit", "k=" + strings.Repeat("v", limit-2), false},
+		{"one over the limit", "k=" + strings.Repeat("v", limit-1), true},
+		{"counts characters, not bytes", "k=" + strings.Repeat("中", limit-2), false},
+		{"multi-byte one over the limit", "k=" + strings.Repeat("中", limit-1), true},
+		{"surrounding spaces are trimmed first", "  k=" + strings.Repeat("v", limit-2) + "  ", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ar := &models.AlertRule{Name: "testrule", RuleConfig: `{}`, AppendTags: tt.appendTags}
+			err := ar.Verify()
+			if tt.wantErr {
+				if err != models.ErrAlertRuleAppendTagsTooLong {
+					t.Fatalf("expected append tags length error, got: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("expected no error, got: %v", err)
+			}
+		})
+	}
+}

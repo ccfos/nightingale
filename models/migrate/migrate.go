@@ -2,6 +2,7 @@ package migrate
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"runtime/debug"
 	"strings"
@@ -340,8 +341,52 @@ func MigrateTables(db *gorm.DB) error {
 	DropUniqueFiledLimit(db, &Configs{}, "ckey", "configs_ckey_key")
 	// 删除 builtin_metrics 表的 idx_collector_typ_name 唯一索引
 	DropUniqueFiledLimit(db, &models.BuiltinMetric{}, "idx_collector_typ_name", "idx_collector_typ_name")
+	widenAlertRuleAppendTags(db)
 
 	return nil
+}
+
+// alertRuleAppendTagsSize stops at 1024 because appended tags end up in the
+// event's tags column (varchar(1024) in alert_cur_event and alert_his_event)
+// next to the series labels, so a wider column would only move the failure from
+// saving the rule to writing its events.
+const alertRuleAppendTagsSize = models.AlertRuleAppendTagsMaxLen
+
+// widenAlertRuleAppendTags raises alert_rule.append_tags from varchar(255) on
+// existing databases. AutoMigrate cannot do it: gorm's MigrateColumn checks the
+// default value after the size and assigns its result instead of OR-ing it, so
+// the unchanged empty-string default cancels a size-only change. SQLite does not
+// enforce varchar lengths and is left alone.
+func widenAlertRuleAppendTags(db *gorm.DB) {
+	var lengthSQL, alterSQL string
+	switch {
+	case isPostgres(db):
+		lengthSQL = `SELECT character_maximum_length FROM information_schema.columns
+			WHERE table_schema = current_schema() AND table_name = 'alert_rule' AND column_name = 'append_tags'`
+		alterSQL = fmt.Sprintf("ALTER TABLE alert_rule ALTER COLUMN append_tags TYPE varchar(%d)", alertRuleAppendTagsSize)
+	case db.Dialector.Name() == "mysql":
+		lengthSQL = `SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'alert_rule' AND COLUMN_NAME = 'append_tags'`
+		alterSQL = fmt.Sprintf("ALTER TABLE alert_rule MODIFY COLUMN append_tags varchar(%d) NOT NULL DEFAULT '' COMMENT 'split by space: service=n9e mod=api'", alertRuleAppendTagsSize)
+	default:
+		return
+	}
+
+	var length sql.NullInt64
+	if err := db.Raw(lengthSQL).Scan(&length).Error; err != nil {
+		logger.Errorf("failed to get alert_rule.append_tags length: %v", err)
+		return
+	}
+	// NULL means no such column or a type without a length (e.g. text).
+	if !length.Valid || length.Int64 >= alertRuleAppendTagsSize {
+		return
+	}
+
+	if err := db.Exec(alterSQL).Error; err != nil {
+		logger.Errorf("failed to widen alert_rule.append_tags to varchar(%d): %v", alertRuleAppendTagsSize, err)
+		return
+	}
+	logger.Infof("widened alert_rule.append_tags from varchar(%d) to varchar(%d)", length.Int64, alertRuleAppendTagsSize)
 }
 
 // AssistantChat / AssistantMessage row structs live in models package

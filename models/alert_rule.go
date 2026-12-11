@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ccfos/nightingale/v6/pkg/ctx"
 	"github.com/ccfos/nightingale/v6/pkg/poster"
@@ -579,6 +580,14 @@ func (ar *AlertRule) TableName() string {
 	return "alert_rule"
 }
 
+// AlertRuleAppendTagsMaxLen is the length of the alert_rule.append_tags column,
+// which holds all appended tags joined by spaces.
+const AlertRuleAppendTagsMaxLen = 1024
+
+// ErrAlertRuleAppendTagsTooLong is also a key in pkg/i18nx: keep the number in
+// step with AlertRuleAppendTagsMaxLen.
+var ErrAlertRuleAppendTagsTooLong = errors.New("Append tags must not exceed 1024 characters in total")
+
 func (ar *AlertRule) Verify() error {
 	if ar.GroupId < 0 {
 		return fmt.Errorf("GroupId(%d) invalid", ar.GroupId)
@@ -630,6 +639,10 @@ func (ar *AlertRule) Verify() error {
 	// }
 
 	ar.AppendTags = strings.TrimSpace(ar.AppendTags)
+	// varchar(n) counts characters on both MySQL (utf8mb4) and PostgreSQL.
+	if utf8.RuneCountInString(ar.AppendTags) > AlertRuleAppendTagsMaxLen {
+		return ErrAlertRuleAppendTagsTooLong
+	}
 	arr := strings.Fields(ar.AppendTags)
 	appendTagKeys := make(map[string]struct{})
 	for i := 0; i < len(arr); i++ {

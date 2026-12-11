@@ -529,3 +529,10 @@ ALTER TABLE `users` ADD COLUMN `disabled` int NOT NULL DEFAULT 0 COMMENT '0:enab
    PostgreSQL: ALTER TABLE datasource ALTER COLUMN description TYPE text;
    Usually unnecessary to run by hand: AutoMigrate widens the column on startup */
 ALTER TABLE `datasource` MODIFY `description` text COMMENT 'description';
+
+/* v9 2026-12-11 widen alert_rule append_tags to varchar(1024): rules with many appended
+   labels did not fit in 255 characters. Not wider than alert_cur_event / alert_his_event
+   tags (varchar(1024)), which hold the appended labels together with the series labels.
+   PostgreSQL: ALTER TABLE alert_rule ALTER COLUMN append_tags TYPE varchar(1024);
+   Usually unnecessary to run by hand: the program widens the column on startup */
+ALTER TABLE `alert_rule` MODIFY COLUMN `append_tags` varchar(1024) NOT NULL DEFAULT '' COMMENT 'split by space: service=n9e mod=api';
