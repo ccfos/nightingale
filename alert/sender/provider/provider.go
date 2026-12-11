@@ -42,3 +42,17 @@ type NotifyResult struct {
 	Response string // 响应内容
 	Err      error
 }
+
+// NotifyRequestPreparer optionally prepares a notification before recipient fan-out.
+// Implementations must not mutate the input request or its shared events/parameters.
+type NotifyRequestPreparer interface {
+	PrepareNotifyRequest(context.Context, *NotifyRequest) *NotifyRequest
+}
+
+// PrepareNotifyRequest leaves providers without preparation support unchanged.
+func PrepareNotifyRequest(ctx context.Context, p NotifyChannelProvider, req *NotifyRequest) *NotifyRequest {
+	if preparer, ok := p.(NotifyRequestPreparer); ok {
+		return preparer.PrepareNotifyRequest(ctx, req)
+	}
+	return req
+}

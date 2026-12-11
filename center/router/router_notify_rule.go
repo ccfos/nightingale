@@ -304,7 +304,7 @@ func SendNotifyChannelMessage(ctx *ctx.Context, userCache *memsto.UserCacheType,
 
 	siteUrl := resolveSiteUrl(ctx)
 
-	tplContent := make(map[string]interface{})
+	var messageTemplate *models.MessageTemplate
 	if NeedMessageTemplate(notifyChannel.RequestType) {
 		messageTemplates, err := models.MessageTemplateGets(ctx, notifyConfig.TemplateID, "", "")
 		if err != nil {
@@ -314,10 +314,16 @@ func SendNotifyChannelMessage(ctx *ctx.Context, userCache *memsto.UserCacheType,
 		if len(messageTemplates) == 0 {
 			return "", fmt.Errorf("message template not found")
 		}
-		tplContent = messageTemplates[0].RenderEvent(events, siteUrl)
+		messageTemplate = messageTemplates[0]
 	}
 
-	return sendToNotifyChannel(ctx, userCache, userGroup, notifyConfig, notifyChannel, events, tplContent, siteUrl)
+	return sendToNotifyChannelWithRenderer(ctx, userCache, userGroup, notifyConfig, notifyChannel, events, siteUrl,
+		func(preparedEvents []*models.AlertCurEvent) map[string]interface{} {
+			if messageTemplate == nil {
+				return make(map[string]interface{})
+			}
+			return messageTemplate.RenderEvent(preparedEvents, siteUrl)
+		})
 }
 
 // sendToNotifyChannel 是通知投递的公共下半段：在通道配置与「已渲染」的模板内容都确定之后，
@@ -332,15 +338,35 @@ func SendNotifyChannelMessage(ctx *ctx.Context, userCache *memsto.UserCacheType,
 func sendToNotifyChannel(ctx *ctx.Context, userCache *memsto.UserCacheType, userGroup *memsto.UserGroupCacheType,
 	notifyConfig models.NotifyConfig, notifyChannel *models.NotifyChannelConfig,
 	events []*models.AlertCurEvent, tplContent map[string]interface{}, siteUrl string) (string, error) {
+	return sendToNotifyChannelWithRenderer(ctx, userCache, userGroup, notifyConfig, notifyChannel, events, siteUrl,
+		func([]*models.AlertCurEvent) map[string]interface{} { return tplContent })
+}
+
+// sendToNotifyChannelWithRenderer prepares the extension request before rendering
+// message templates, then shares that request across all recipient sends.
+func sendToNotifyChannelWithRenderer(ctx *ctx.Context, userCache *memsto.UserCacheType, userGroup *memsto.UserGroupCacheType,
+	notifyConfig models.NotifyConfig, notifyChannel *models.NotifyChannelConfig,
+	events []*models.AlertCurEvent, siteUrl string,
+	render func([]*models.AlertCurEvent) map[string]interface{}) (string, error) {
 	client, err := models.GetHTTPClient(notifyChannel)
 	if err != nil {
 		return "", fmt.Errorf("failed to get http client: %v", err)
 	}
 	nc, err := dispatch.BuildNotifyContext(ctx, userCache, userGroup, events, 0,
-		&notifyConfig, notifyChannel, tplContent, client, siteUrl)
+		&notifyConfig, notifyChannel, nil, client, siteUrl)
 	if err != nil {
 		return "", err
 	}
+
+	if notifyChannel.RequestType == "http" {
+		if notifyChannel.RequestConfig == nil || notifyChannel.RequestConfig.HTTPRequestConfig == nil {
+			return "", fmt.Errorf("http request config is nil")
+		}
+		nc.Request = provider.PrepareNotifyRequest(ctx.Ctx, nc.Provider, nc.Request)
+	}
+	events = nc.Request.Events
+	tplContent := render(events)
+	nc.Request.TplContent = tplContent
 
 	// smtp: Provider.Notify 走 SmtpChan 是异步入队，test-send 要同步拿结果
 	if notifyChannel.RequestType == "smtp" {
@@ -355,9 +381,6 @@ func sendToNotifyChannel(ctx *ctx.Context, userCache *memsto.UserCacheType, user
 
 	// http: test-send 特有，按 sendto 扇出，让前端能看到每个收件人的结果
 	if notifyChannel.RequestType == "http" {
-		if notifyChannel.RequestConfig == nil || notifyChannel.RequestConfig.HTTPRequestConfig == nil {
-			return "", fmt.Errorf("http request config is nil")
-		}
 		sendtos := nc.Request.Sendtos
 		batches := [][]string{sendtos}
 		if !dispatch.NeedBatchContacts(notifyChannel.RequestConfig.HTTPRequestConfig) && len(sendtos) > 0 {

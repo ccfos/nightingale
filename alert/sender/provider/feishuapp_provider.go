@@ -17,7 +17,6 @@ import (
 
 var (
 	feishuAppTokenURL    = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
-	feishuImageURL       = "https://open.feishu.cn/open-apis/im/v1/images"
 	feishuMessageAPIURL  = "https://open.feishu.cn/open-apis/im/v1/messages"
 	feishuChatSearchURL  = "https://open.feishu.cn/open-apis/im/v1/chats/search"
 	feishuBatchUserIDURL = "https://open.feishu.cn/open-apis/contact/v3/users/batch_get_id"
@@ -92,21 +91,27 @@ func (p *FeishuAppProvider) Notify(ctx context.Context, req *NotifyRequest) *Not
 		return &NotifyResult{Target: getNotifyTarget(req.CustomParams, req.Sendtos), Response: "", Err: err}
 	}
 
+	return p.NotifyWithAccessToken(ctx, req, token)
+}
+
+// NotifyWithAccessToken sends a prepared card using an existing token. Extensions
+// can reuse the token used for image upload without fetching credentials twice.
+func (p *FeishuAppProvider) NotifyWithAccessToken(ctx context.Context, req *NotifyRequest, token string) *NotifyResult {
+	if req == nil || req.Config == nil || req.Config.RequestConfig == nil || req.Config.RequestConfig.FeishuAppRequestConfig == nil {
+		return &NotifyResult{Err: errors.New("feishu app request config cannot be nil")}
+	}
+	if token == "" {
+		return &NotifyResult{Target: getNotifyTarget(req.CustomParams, req.Sendtos), Err: errors.New("tenant access token cannot be empty")}
+	}
+	appConfig := req.Config.RequestConfig.FeishuAppRequestConfig
+
 	title := getMapString(req.TplContent, "title")
 	content := getMapString(req.TplContent, "content")
 	if title == "" {
 		title = "Alert"
 	}
 
-	imageBase64 := pickImageBase64(req.Events)
-	imageKey := ""
-	if imageBase64 != "" {
-		imgKey, upErr := UploadFeishuImage(ctx, req.HttpClient, token, imageBase64)
-		if upErr != nil {
-			return &NotifyResult{Target: getNotifyTarget(req.CustomParams, req.Sendtos), Response: "upload image failed: " + upErr.Error(), Err: upErr}
-		}
-		imageKey = imgKey
-	}
+	imageKey := req.CustomParams["shot_image_key"]
 
 	cardContent, err := renderFeishuCardJSON(req, title, content, imageKey)
 	if err != nil {
@@ -161,11 +166,7 @@ func (p *FeishuAppProvider) Notify(ctx context.Context, req *NotifyRequest) *Not
 }
 
 func GetFeishuTenantAccessToken(ctx context.Context, client *http.Client, appID, appSecret string) (string, error) {
-	return getOpenPlatformTenantAccessToken(ctx, client, appID, appSecret, feishuAppTokenURL)
-}
-
-func UploadFeishuImage(ctx context.Context, client *http.Client, token, imageBase64 string) (string, error) {
-	return uploadOpenPlatformImage(ctx, client, token, imageBase64, feishuImageURL)
+	return getFeishuTenantAccessToken(ctx, client, appID, appSecret)
 }
 
 func SendFeishuCardMessage(ctx context.Context, client *http.Client, token, receiveIDType, receiveID, content string) (string, error) {
