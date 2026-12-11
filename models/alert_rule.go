@@ -1169,6 +1169,17 @@ func (ar *AlertRule) UpdateColumn(ctx *ctx.Context, column string, value interfa
 		return DB(ctx).Model(ar).Updates(updates).Error
 	}
 
+	// Batch field updates skip Verify, so apply the same append tags cap here.
+	if column == "append_tags" {
+		if s, ok := value.(string); ok {
+			s = strings.TrimSpace(s)
+			if utf8.RuneCountInString(s) > AlertRuleAppendTagsMaxLen {
+				return ErrAlertRuleAppendTagsTooLong
+			}
+			value = s
+		}
+	}
+
 	return DB(ctx).Model(ar).UpdateColumn(column, value).Error
 }
 

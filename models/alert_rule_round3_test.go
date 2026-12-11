@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -160,6 +161,24 @@ func TestAlertRuleUpdateColumn_UpdatesSelectedScalar(t *testing.T) {
 	require.NoError(t, c.DB.First(&got, rule.Id).Error)
 	require.Equal(t, "renamed", got.Name)
 	require.Equal(t, "keep", got.Note)
+}
+
+func TestAlertRuleUpdateColumn_CapsAppendTagsLength(t *testing.T) {
+	c := pipelineContext(t, &AlertRule{})
+	rule := AlertRule{Name: "rule", AppendTags: "team=ops"}
+	require.NoError(t, c.DB.Create(&rule).Error)
+
+	tooLong := "k=" + strings.Repeat("中", AlertRuleAppendTagsMaxLen-1)
+	require.Equal(t, ErrAlertRuleAppendTagsTooLong, rule.UpdateColumn(c, "append_tags", tooLong))
+
+	var got AlertRule
+	require.NoError(t, c.DB.First(&got, rule.Id).Error)
+	require.Equal(t, "team=ops", got.AppendTags)
+
+	atLimit := "k=" + strings.Repeat("v", AlertRuleAppendTagsMaxLen-2)
+	require.NoError(t, rule.UpdateColumn(c, "append_tags", "  "+atLimit+"  "))
+	require.NoError(t, c.DB.First(&got, rule.Id).Error)
+	require.Equal(t, atLimit, got.AppendTags)
 }
 
 func TestAlertRulesGetsBy_ComposesMetadataAndTagFilters(t *testing.T) {
