@@ -580,13 +580,16 @@ func (ar *AlertRule) TableName() string {
 	return "alert_rule"
 }
 
-// AlertRuleAppendTagsMaxLen is the length of the alert_rule.append_tags column,
-// which holds all appended tags joined by spaces.
-const AlertRuleAppendTagsMaxLen = 1024
+// AlertRuleAppendTagsMaxLen caps alert_rule.append_tags (all appended tags joined
+// by spaces) below its varchar(1024) column on purpose: each event's tags column
+// (varchar(1024) in alert_cur_event and alert_his_event) holds these tags joined
+// by ",," together with rulename=<name> and the series labels, so a rule that
+// used the whole column would save fine but none of its events could be written.
+const AlertRuleAppendTagsMaxLen = 768
 
 // ErrAlertRuleAppendTagsTooLong is also a key in pkg/i18nx: keep the number in
 // step with AlertRuleAppendTagsMaxLen.
-var ErrAlertRuleAppendTagsTooLong = errors.New("Append tags must not exceed 1024 characters in total")
+var ErrAlertRuleAppendTagsTooLong = errors.New("Append tags must not exceed 768 characters in total")
 
 func (ar *AlertRule) Verify() error {
 	if ar.GroupId < 0 {

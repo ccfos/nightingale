@@ -346,11 +346,11 @@ func MigrateTables(db *gorm.DB) error {
 	return nil
 }
 
-// alertRuleAppendTagsSize stops at 1024 because appended tags end up in the
-// event's tags column (varchar(1024) in alert_cur_event and alert_his_event)
-// next to the series labels, so a wider column would only move the failure from
-// saving the rule to writing its events.
-const alertRuleAppendTagsSize = models.AlertRuleAppendTagsMaxLen
+// alertRuleAppendTagsSize is the column width. AlertRule.Verify caps the content
+// lower (models.AlertRuleAppendTagsMaxLen) so that the appended tags, plus
+// rulename=<name> and the series labels, still fit the event's varchar(1024)
+// tags column.
+const alertRuleAppendTagsSize = 1024
 
 // widenAlertRuleAppendTags raises alert_rule.append_tags from varchar(255) on
 // existing databases. AutoMigrate cannot do it: gorm's MigrateColumn checks the
