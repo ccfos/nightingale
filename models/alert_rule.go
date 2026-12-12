@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ccfos/nightingale/v6/pkg/ctx"
 	"github.com/ccfos/nightingale/v6/pkg/poster"
@@ -579,6 +580,27 @@ func (ar *AlertRule) TableName() string {
 	return "alert_rule"
 }
 
+// AlertRuleAppendTagsMaxLen caps how much of each event's tags column
+// (varchar(1024) in alert_cur_event and alert_his_event) a rule's own tags take:
+// the appended tags joined by ",," plus ",,rulename=<name>". The other 256
+// characters are left for the series labels; without the cap a rule could save
+// fine and still have none of its events written.
+const AlertRuleAppendTagsMaxLen = 768
+
+// ErrAlertRuleAppendTagsTooLong is also a key in pkg/i18nx: keep the number in
+// step with AlertRuleAppendTagsMaxLen.
+var ErrAlertRuleAppendTagsTooLong = errors.New("Append tags plus the rule name must not exceed 768 characters in total")
+
+// appendTagsEventLen is how many characters the appended tags take in an event's
+// tags, where they are joined by ",," and followed by ",,rulename=<name>".
+// varchar(n) counts characters on both MySQL (utf8mb4) and PostgreSQL.
+func appendTagsEventLen(tags []string, ruleName string) int {
+	if len(tags) == 0 {
+		return 0
+	}
+	return utf8.RuneCountInString(strings.Join(tags, ",,")) + utf8.RuneCountInString(",,rulename="+ruleName)
+}
+
 func (ar *AlertRule) Verify() error {
 	if ar.GroupId < 0 {
 		return fmt.Errorf("GroupId(%d) invalid", ar.GroupId)
@@ -631,6 +653,9 @@ func (ar *AlertRule) Verify() error {
 
 	ar.AppendTags = strings.TrimSpace(ar.AppendTags)
 	arr := strings.Fields(ar.AppendTags)
+	if appendTagsEventLen(arr, ar.Name) > AlertRuleAppendTagsMaxLen {
+		return ErrAlertRuleAppendTagsTooLong
+	}
 	appendTagKeys := make(map[string]struct{})
 	for i := 0; i < len(arr); i++ {
 		if !strings.Contains(arr[i], "=") {
@@ -1151,6 +1176,17 @@ func (ar *AlertRule) UpdateColumn(ctx *ctx.Context, column string, value interfa
 			"notify_rule_ids": []int64{},
 		}
 		return DB(ctx).Model(ar).Updates(updates).Error
+	}
+
+	// Batch field updates skip Verify, so apply the same append tags cap here.
+	if column == "append_tags" {
+		if s, ok := value.(string); ok {
+			s = strings.TrimSpace(s)
+			if appendTagsEventLen(strings.Fields(s), ar.Name) > AlertRuleAppendTagsMaxLen {
+				return ErrAlertRuleAppendTagsTooLong
+			}
+			value = s
+		}
 	}
 
 	return DB(ctx).Model(ar).UpdateColumn(column, value).Error
