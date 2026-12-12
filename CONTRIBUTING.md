@@ -4,7 +4,7 @@ Thanks for helping improve Nightingale. Review time is limited, so pull requests
 
 ## 1. Open an issue first
 
-Every pull request that changes code must link an issue of this repository in its description (`Fixes #123`).
+Every pull request that changes code must link an issue of this repository in its description (`Fixes #123`). If you have fewer than 3 merged pull requests, this includes pull requests that only change tests.
 
 - If no issue exists, [open one](https://github.com/ccfos/nightingale/issues/new/choose) and describe the bug or the change you propose.
 - If you have **fewer than 3 merged pull requests** in this repository, wait until a maintainer has replied to or labeled the issue before sending code. This avoids work on changes that will not be accepted or that need a different approach.
@@ -36,7 +36,10 @@ A larger change, such as a new datasource, needs its scope agreed in the issue f
 
 ## What is exempt
 
-Pull requests that touch only documentation (`*.md`, `doc/`), tests (`*_test.go`, `testdata/`) or CI files (`.github/`) are not checked. The bot decides this from the changed files, not from the PR type you tick.
+The bot decides this from the changed files, not from the PR type you tick.
+
+- Pull requests that touch only documentation (`*.md`, `doc/`) or CI files (`.github/`) are not checked.
+- Pull requests that also touch tests (`*_test.go`, `testdata/`) but no other files need no screenshots. If you have fewer than 3 merged pull requests, they still need a linked issue a maintainer has responded to and count towards your open pull requests; otherwise they are not checked.
 
 ## If the bot closes your pull request
 
