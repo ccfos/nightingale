@@ -3,7 +3,8 @@
 //
 // Skipped: bots, maintainers (OWNER / MEMBER / COLLABORATOR, anyone with write
 // access, the ALLOWLIST below), PRs carrying the `skip-evidence-check` label,
-// and PRs that only touch docs / tests / CI files.
+// PRs that only touch docs / CI files, and PRs that only touch docs / tests /
+// CI files from authors with CONTRIBUTOR_MIN_MERGED_PRS or more merged PRs.
 //
 // Everyone else must provide:
 //   - evidence of self-testing: screenshots uploaded through the GitHub web UI
@@ -15,6 +16,11 @@
 // Authors with fewer than CONTRIBUTOR_MIN_MERGED_PRS merged PRs additionally
 // need a maintainer response on that issue, so the change is discussed before
 // any code is sent, and get tighter limits.
+//
+// A newcomer PR that touches tests but no other code needs no evidence of
+// self-testing, yet still needs the discussed issue and counts toward the
+// open-PR limit. Exempting tests outright let accounts that mass-submit small
+// PRs across many projects skip the gate (#3531).
 //
 // A failing PR is labeled, gets one explanatory comment and is closed. Editing
 // the description re-runs the check, which reopens the PR once it passes.
@@ -66,7 +72,12 @@ const MAINTAINER_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 // response. Never auto-apply any of them from an issue template.
 const ACCEPTED_ISSUE_LABELS = ['bug', 'enhancement', 'help wanted', 'good first issue'];
 const DECLINED_ISSUE_LABELS = ['not planned', 'wontfix', 'invalid'];
-const EXEMPT_FILES = [/\.md$/i, /^doc\//, /_test\.go$/, /(^|\/)testdata\//, /^\.github\//];
+const DOC_CI_FILES = [/\.md$/i, /^doc\//, /^\.github\//];
+const TEST_FILES = [/_test\.go$/, /(^|\/)testdata\//];
+const matchesAny = (patterns) => (f) => patterns.some((re) => re.test(f.path));
+const isTest = matchesAny(TEST_FILES);
+// Not code: no evidence needed, not counted in the size limits.
+const isExempt = matchesAny([...DOC_CI_FILES, ...TEST_FILES]);
 // Only the github.com editor produces these URLs: there is no API to upload
 // one, so unlike an external link or an image committed to the branch (both
 // seen as generated "evidence" in past PRs) a person has to take part.
@@ -112,12 +123,14 @@ async function evaluate(pr, api) {
     return pass('the author is a maintainer or on the allowlist');
   }
   const files = await api.listFiles(pr.number);
-  const code = files.filter((f) => !EXEMPT_FILES.some((re) => re.test(f.path)));
-  if (files.length > 0 && code.length === 0) return pass('only docs / tests / CI files changed');
+  const code = files.filter((f) => !isExempt(f));
+  const noCode = files.length > 0 && code.length === 0;
+  if (noCode && !files.some(isTest)) return pass('only docs / CI files changed');
 
   const desc = parseBody(pr.body, api.owner, api.repo);
   const history = await api.authorPRs(pr.author);
   const newcomer = history.merged < CONTRIBUTOR_MIN_MERGED_PRS;
+  if (noCode && !newcomer) return pass('only docs / tests / CI files changed');
   const limits = newcomer ? LIMITS.newcomer : LIMITS.contributor;
   const who = newcomer
     ? `authors with fewer than ${CONTRIBUTOR_MIN_MERGED_PRS} merged PRs in this repository`
@@ -148,8 +161,9 @@ async function evaluate(pr, api) {
     }
   }
 
-  // A bug fix needs a before and an after.
-  if (desc.attachments < (desc.isBugFix ? 2 : 1)) {
+  // A bug fix needs a before and an after. Tests-only PRs have nothing to show
+  // on a running instance.
+  if (!noCode && desc.attachments < (desc.isBugFix ? 2 : 1)) {
     const what = desc.isBugFix
       ? 'Attach at least two screenshots: the problem **before** the fix and the same path **after** the fix (for logs or API output, a screenshot of the terminal), plus the full reproduction steps.'
       : desc.isFeature
@@ -158,7 +172,7 @@ async function evaluate(pr, api) {
     problems.push({ label: NEEDS_EVIDENCE,
       text: `${what} Paste or drag the images into the description on github.com; external links and images committed to a branch are not accepted.` });
   }
-  if (!desc.hasVerified) {
+  if (!noCode && !desc.hasVerified) {
     problems.push({ label: NEEDS_EVIDENCE,
       text: 'Tick the checkbox confirming you ran this change on a real Nightingale instance yourself.' });
   }
@@ -300,9 +314,13 @@ async function run({ github, context, core }) {
   for (const name of wanted) {
     lines.push(`**${LABELS[name].title}**`, ...problems.filter((p) => p.label === name).map((p) => `- ${p.text}`), '');
   }
+  if (wanted.includes(NEEDS_EVIDENCE)) {
+    lines.push(
+      'Every change must be verified by a human on a running Nightingale instance; unit tests alone are not sufficient. AI-assisted PRs are welcome, but the requirements above still apply.',
+      '',
+    );
+  }
   lines.push(
-    'Every change must be verified by a human on a running Nightingale instance; unit tests alone are not sufficient. AI-assisted PRs are welcome, but the requirements above still apply.',
-    '',
     ours
       ? 'Once the points above are resolved, edit the PR description: the check re-runs and reopens the PR. Do not force-push or delete the branch while the PR is closed, otherwise GitHub cannot reopen it.'
       : 'Edit the PR description once the points above are resolved; the check will re-run.',
