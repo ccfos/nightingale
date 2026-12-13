@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +30,9 @@ type AlertRuleModifyHookFunc func(ar *models.AlertRule)
 // Return all, front-end search and paging
 func (rt *Router) alertRuleGets(c *gin.Context) {
 	busiGroupId := ginx.UrlParamInt64(c, "id")
+	if managedWeb(c) {
+		rt.bgroCheck(c, busiGroupId)
+	}
 	ars, err := models.AlertRuleGets(rt.Ctx, busiGroupId)
 	if err == nil {
 		cache := make(map[int64]*models.UserGroup)
@@ -53,7 +58,13 @@ func GetAlertCueEventTimeRange(c *gin.Context) (stime, etime int64) {
 
 func (rt *Router) alertRuleGetsByGids(c *gin.Context) {
 	gids := strx.IdsInt64ForAPI(ginx.QueryStr(c, "gids", ""), ",")
-	if len(gids) > 0 {
+	if managedWeb(c) {
+		gids = rt.managedWebGroups(c, "/alert-rules", gids)
+		if len(gids) == 0 {
+			ginx.NewRender(c).Data([]int{}, nil)
+			return
+		}
+	} else if len(gids) > 0 {
 		for _, gid := range gids {
 			rt.bgroCheck(c, gid)
 		}
@@ -146,6 +157,7 @@ func (rt *Router) alertRuleAddByFE(c *gin.Context) {
 	// 一次收齐所有不合法的规则再报，批量提交时调用方才知道是哪几条出了问题。
 	var invalidTimes []string
 	for i := 0; i < count; i++ {
+		checkManagedRuleBindings(c, nil, &lst[i])
 		if err := lst[i].ValidateEffectiveTimes(); err != nil {
 			invalidTimes = append(invalidTimes, fmt.Sprintf("%s: %s", lst[i].Name, err.Error()))
 		}
@@ -448,8 +460,17 @@ func (rt *Router) alertRuleDel(c *gin.Context) {
 	ginx.BindJSON(c, &f)
 	f.Verify()
 
-	// param(busiGroupId) for protect
-	ginx.NewRender(c).Message(models.AlertRuleDels(rt.Ctx, f.Ids, ginx.UrlParamInt64(c, "id")))
+	group := ginx.UrlParamInt64(c, "id")
+	if managedWeb(c) {
+		for _, id := range f.Ids {
+			rule, err := models.AlertRuleGetById(rt.Ctx, id)
+			ginx.Dangerous(err)
+			if rule == nil || rule.GroupId != group {
+				ginx.Bomb(http.StatusForbidden, "forbidden")
+			}
+		}
+	}
+	ginx.NewRender(c).Message(models.AlertRuleDels(rt.Ctx, f.Ids, group))
 }
 
 func (rt *Router) alertRuleDelByService(c *gin.Context) {
@@ -472,7 +493,11 @@ func (rt *Router) alertRulePutByFE(c *gin.Context) {
 		return
 	}
 
+	if managedWeb(c) && ar.GroupId != ginx.UrlParamInt64(c, "id") {
+		ginx.Bomb(http.StatusForbidden, "forbidden")
+	}
 	rt.bgrwCheck(c, ar.GroupId)
+	checkManagedRuleBindings(c, ar, &f)
 
 	if err := RuleChangeHook(c, &f); err != nil {
 		ginx.Bomb(http.StatusForbidden, "%s", err.Error())
@@ -480,6 +505,36 @@ func (rt *Router) alertRulePutByFE(c *gin.Context) {
 
 	f.UpdateBy = c.MustGet("username").(string)
 	ginx.NewRender(c).Message(ar.Update(rt.Ctx, f))
+}
+
+// Editing a rule does not grant control over task execution or notification
+// destinations. Keep existing site-owned bindings when editing ordinary fields.
+func checkManagedRuleBindings(c *gin.Context, before, after *models.AlertRule) {
+	if !managedWeb(c) {
+		return
+	}
+	if before == nil {
+		before = &models.AlertRule{}
+	}
+	type bindings struct {
+		TaskTpls              []models.Tpl `json:"task_tpls"`
+		OverrideGlobalWebhook bool         `json:"override_global_webhook"`
+	}
+	var prior, next bindings
+	if before.RuleConfig != "" {
+		ginx.Dangerous(json.Unmarshal([]byte(before.RuleConfig), &prior))
+	}
+	raw, err := json.Marshal(after.RuleConfigJson)
+	ginx.Dangerous(err)
+	ginx.Dangerous(json.Unmarshal(raw, &next))
+	if !slices.Equal(before.CallbacksJSON, after.CallbacksJSON) ||
+		!slices.Equal(before.NotifyRuleIds, after.NotifyRuleIds) ||
+		!slices.Equal(before.NotifyGroupsJSON, after.NotifyGroupsJSON) ||
+		!slices.Equal(before.NotifyChannelsJSON, after.NotifyChannelsJSON) ||
+		(len(prior.TaskTpls) != len(next.TaskTpls) || (len(prior.TaskTpls) > 0 && !reflect.DeepEqual(prior.TaskTpls, next.TaskTpls))) ||
+		prior.OverrideGlobalWebhook != next.OverrideGlobalWebhook {
+		ginx.Bomb(http.StatusForbidden, "site notification and automation bindings require separate permission")
+	}
 }
 
 func (rt *Router) alertRulePutByService(c *gin.Context) {
@@ -635,6 +690,9 @@ func (rt *Router) alertRuleGet(c *gin.Context) {
 		ginx.NewRender(c, http.StatusNotFound).Message("No such AlertRule")
 		return
 	}
+	if managedWeb(c) {
+		rt.bgroCheck(c, ar.GroupId)
+	}
 
 	if len(ar.DatasourceQueries) != 0 {
 		ar.DatasourceIdsJson = rt.DatasourceCache.GetIDsByDsCateAndQueries(ar.Cate, ar.DatasourceQueries)
@@ -656,6 +714,9 @@ func (rt *Router) alertRulePureGet(c *gin.Context) {
 	if ar == nil {
 		ginx.NewRender(c, http.StatusNotFound).Message("No such AlertRule")
 		return
+	}
+	if managedWeb(c) {
+		rt.bgroCheck(c, ar.GroupId)
 	}
 
 	ginx.NewRender(c).Data(ar, err)
@@ -716,6 +777,11 @@ func (rt *Router) alertRuleCallbacks(c *gin.Context) {
 	user := c.MustGet("user").(*models.User)
 	bussGroupIds, err := models.MyBusiGroupIds(rt.Ctx, user.Id)
 	ginx.Dangerous(err)
+	if managedWeb(c) {
+		rt.managedWebGroups(c, "/alert-rules", nil)
+		ginx.NewRender(c).Data([]string{}, nil)
+		return
+	}
 
 	ars, err := models.AlertRuleGetsByBGIds(rt.Ctx, bussGroupIds)
 	ginx.Dangerous(err)

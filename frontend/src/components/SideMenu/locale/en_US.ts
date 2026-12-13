@@ -11,11 +11,12 @@ const en_US = {
   personalCollection: 'Personal collection',
   menu: {
     ops_cases: 'Alert operations',
-    ops_knowledge: 'Operations knowledge',
+    ops_knowledge: 'Knowledge base',
 
     archives: 'Archives',
     cmdb: 'CMDB',
     rack_views: 'Rack views',
+    topology: 'Topology Maps',
     infrastructure: 'Infrastructure',
     business_group: 'Business group',
     devices: 'Hosts',

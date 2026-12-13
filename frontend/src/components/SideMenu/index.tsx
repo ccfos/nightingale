@@ -19,6 +19,8 @@ import { eventBus, EVENT_KEYS } from '@/pages/embeddedProduct/eventBus';
 import { DETAIL_PATH as embeddedProductDetailPath } from '@/pages/embeddedProduct/constants';
 import { V8_BETA_14_TS } from '@/utils/constant';
 import { DEFAULT_MENU_LOGOS } from '@/utils/branding';
+import { managedSiteSession } from '@/utils/managedSite';
+import { loginEntryPath } from '@/utils/loginNavigation';
 
 import { cn, getCurrentMenuList, isInventoryMenuPath } from './utils';
 import SideMenuHeader from './Header';
@@ -26,7 +28,6 @@ import MenuList from './MenuList';
 // @ts-ignore
 import QuickStart from 'plus:/components/quickStart';
 import QuickMenu from './QuickMenu';
-import OnboardingProgressBadge from '@/components/OnboardingProgress';
 import { MenuItem, DefaultLogos } from './types';
 import { getSidebarProfileDisplay } from './profile';
 import './menu.less';
@@ -169,7 +170,7 @@ const SideMenu = (props: SideMenuProps) => {
   }, [location.pathname, location.search]);
 
   const fetchEmbeddedProducts = () => {
-    if (hideSideMenu) return;
+    if (hideSideMenu || managedSiteSession) return;
     getEmbeddedProducts().then((res) => {
       if (res) {
         const items = res
@@ -198,7 +199,7 @@ const SideMenu = (props: SideMenuProps) => {
         // Top-level leaf (no children): keep by its own key so MenuItem is clickable
         // (e.g. FlashAI). Do not treat it as an empty group to drop.
         if (!menu.children || menu.children.length === 0) {
-          if (menu.key === '/nightingale-ai' || menu.key === '/archives' || menu.key.startsWith('/ops/')) return menu;
+          if (!managedSiteSession && (menu.key === '/nightingale-ai' || menu.key === '/archives' || menu.key.startsWith('/ops/'))) return menu;
           return perms?.includes(calcUrlPath(menu.key)) ? menu : null;
         }
         const filteredChildren = menu.children
@@ -212,13 +213,13 @@ const SideMenu = (props: SideMenuProps) => {
               }
             }
             if (child.type === 'tabs' && child.children) {
-              const filteredTabs = child.children.filter((tab) => isInventoryMenuPath(tab.key) || perms?.includes(tab.key));
+              const filteredTabs = child.children.filter((tab) => (!managedSiteSession && isInventoryMenuPath(tab.key)) || perms?.includes(tab.key));
               if (filteredTabs.length > 0) {
                 return { ...child, children: filteredTabs };
               }
               return null;
             }
-            return isInventoryMenuPath(child.key) || perms?.includes(calcUrlPath(child.key)) ? child : null;
+            return (!managedSiteSession && isInventoryMenuPath(child.key)) || perms?.includes(calcUrlPath(child.key)) ? child : null;
           })
           .filter(Boolean);
 
@@ -252,7 +253,7 @@ const SideMenu = (props: SideMenuProps) => {
               if (child.type === 'tabs' && child.children && child.children.length > 0) {
                 return child.children.some((tabChild) => isInventoryMenuPath(tabChild.key) || _.includes(perms, calcUrlPath(tabChild.key)));
               }
-              return child && (isInventoryMenuPath(child.key) || _.includes(perms, child.key));
+              return child && ((!managedSiteSession && isInventoryMenuPath(child.key)) || _.includes(perms, child.key));
             })
             .map((c) => {
               if (c.type === 'tabs' && c.children && c.children.length) {
@@ -419,7 +420,7 @@ const SideMenu = (props: SideMenuProps) => {
             if (res.dat && typeof res.dat === 'string') {
               window.location.href = res.dat;
             } else {
-              history.push('/login');
+              window.location.href = loginEntryPath;
             }
           });
         }}
@@ -470,8 +471,6 @@ const SideMenu = (props: SideMenuProps) => {
               onToggleCollapse={toggleCollapsed}
               toggleTitle={collapsed ? t('expand') : t('collapse')}
             />
-            {/* 新手引导徽标：开源版与专业版展示，企业版另有接入体系 */}
-            {!hideSideMenu && !IS_ENT && <OnboardingProgressBadge collapsed={collapsed} isCustomBg={isCustomBg} />}
             <div className={cn('shrink-0 -mt-px h-px', collapsed ? 'mx-2' : 'mx-3', isCustomBg ? 'bg-[rgba(255,255,255,0.12)]' : 'bg-[hsla(240,5%,92%,0.7)]')} />
             <ScrollArea className='-mr-2 mt-3 flex-1'>
               <MenuList

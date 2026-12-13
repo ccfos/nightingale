@@ -127,6 +127,10 @@ SsoAddr = 'http://sso.example.org'
 SsoLogoutAddr = 'http://sso.example.org/session/end'
 ClientId = ''
 ClientSecret = ''
+# Optional forward proxy used only for OIDC requests.
+ProxyURL = ''
+# Optional OIDC server-side origin, instead of ProxyURL.
+BackchannelURL = ''
 CoverAttributes = true
 DefaultRoles = ['Standard']
 # team (user group) ids assigned by default, e.g. [1, 2]

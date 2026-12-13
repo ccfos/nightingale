@@ -3,7 +3,7 @@
  */
 import React from 'react';
 import { RobotOutlined, FolderOpenOutlined } from '@ant-design/icons';
-import { Sparkles } from 'lucide-react';
+import { BookOpenText, Sparkles } from 'lucide-react';
 
 import IconFont from '@/components/IconFont';
 
@@ -13,7 +13,7 @@ import './locale';
 export const getMenuList = (embeddedProductMenu: MenuItem[] = [], hideDeprecatedMenus: boolean = false) => {
   const menu: MenuItem[] = [
     { key: '/archives', label: 'menu.archives', icon: <FolderOpenOutlined />, children: [] },
-    { key: '/ops/knowledge', label: 'menu.ops_knowledge', icon: <FolderOpenOutlined />, children: [] },
+    { key: '/ops/knowledge', label: 'menu.ops_knowledge', icon: <BookOpenText className='-ml-0.5 h-4 w-4' strokeWidth={1.8} aria-hidden='true' />, children: [] },
     {
       key: '/nightingale-ai',
       label: 'menu.nightingale_ai',
@@ -126,6 +126,7 @@ export const getMenuList = (embeddedProductMenu: MenuItem[] = [], hideDeprecated
         { key: '/targets', label: 'menu.devices' },
         { key: '/targets/cmdb', label: 'menu.cmdb' },
         { key: '/targets/racks', label: 'menu.rack_views' },
+        { key: '/targets/topology', label: 'menu.topology' },
       ],
     },
     {

@@ -12,6 +12,7 @@ export type { Item, Stats };
 export function getList(params: {
   query?: string;
   gids?: string;
+  reporting?: 'abnormal';
   limit: number;
   p: number;
   hosts?: string;

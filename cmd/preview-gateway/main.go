@@ -29,22 +29,26 @@ import (
 )
 
 type manifest struct {
-	BuildID         string          `json:"buildId"`
-	Source          json.RawMessage `json:"source"`
-	Frontend        json.RawMessage `json:"frontend"`
-	Profile         string          `json:"profile"`
-	Role            string          `json:"role"`
-	AppVersion      string          `json:"appVersion"`
-	Port            int             `json:"port"`
-	BackendPort     int             `json:"backendPort"`
-	LANHost         string          `json:"lanHost"`
-	Binary          string          `json:"binary"`
-	RunDir          string          `json:"runDir"`
-	CredentialsFile string          `json:"credentialsFile"`
-	TempDir         string          `json:"tempDir"`
-	DatabaseDSN     string          `json:"databaseDsn"`
-	PrometheusURL   string          `json:"prometheusURL"`
-	Storage         json.RawMessage `json:"storage"`
+	BuildID            string          `json:"buildId"`
+	Source             json.RawMessage `json:"source"`
+	Frontend           json.RawMessage `json:"frontend"`
+	Profile            string          `json:"profile"`
+	Role               string          `json:"role"`
+	AppVersion         string          `json:"appVersion"`
+	Port               int             `json:"port"`
+	BackendPort        int             `json:"backendPort"`
+	LANHost            string          `json:"lanHost"`
+	Binary             string          `json:"binary"`
+	RunDir             string          `json:"runDir"`
+	CredentialsFile    string          `json:"credentialsFile"`
+	TempDir            string          `json:"tempDir"`
+	DatabaseDSN        string          `json:"databaseDsn"`
+	PrometheusURL      string          `json:"prometheusURL"`
+	Storage            json.RawMessage `json:"storage"`
+	SiteGatewayAddress string          `json:"siteGatewayAddress"`
+	SiteGatewayCAFile  string          `json:"siteGatewayCAFile"`
+	SiteGatewayHost    string          `json:"siteGatewayHost"`
+	OIDCHTTPSProxy     string          `json:"oidcHTTPSProxy"`
 }
 
 var client = &http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{Proxy: nil}}
@@ -192,6 +196,7 @@ func checkReady(base string, m manifest) error {
 }
 
 func handler(m manifest, base string, ready *atomic.Bool) http.Handler {
+	remote, remoteErr := configuredSiteGateway(m)
 	target, _ := url.Parse(base)
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	proxy.FlushInterval = -1 // Stream AI events immediately; also supports HTTP upgrades.
@@ -253,6 +258,22 @@ func handler(m manifest, base string, ready *atomic.Bool) http.Handler {
 			scheme = "https"
 		}
 		r.Header.Set("X-Forwarded-Proto", scheme)
+		if m.SiteGatewayAddress != "" && (siteGatewayPath(r.URL.Path) ||
+			((trustedHTTPS || r.TLS != nil) && strings.EqualFold(r.Host, m.SiteGatewayHost) && hasManagedBrowser(r))) {
+			if !trustedHTTPS && r.TLS == nil || !strings.EqualFold(r.Host, m.SiteGatewayHost) {
+				http.NotFound(w, r)
+				return
+			}
+			if remoteErr != nil || remote == nil {
+				http.Error(w, "Preview maintenance entry is unavailable.", http.StatusServiceUnavailable)
+				return
+			}
+			remote.ServeHTTP(w, r)
+			return
+		}
+		if remote != nil {
+			removeSiteCookies(r)
+		}
 		// ReverseProxy appends backend headers; avoid retaining a second no-store
 		// value that would override the fingerprinted asset cache policy.
 		w.Header().Del("Cache-Control")
@@ -267,6 +288,9 @@ func previewCommand(m manifest) *exec.Cmd {
 	// The config loader consumes CONFIGTYPE_* variables, and providers may read
 	// credentials from the environment. Inherit only these runtime settings.
 	command.Env = []string{"HOME=" + m.RunDir, "TMPDIR=" + m.TempDir}
+	if m.Role == "development" && m.OIDCHTTPSProxy != "" && validPreviewHTTPSProxy(m.OIDCHTTPSProxy) {
+		command.Env = append(command.Env, "HTTPS_PROXY="+m.OIDCHTTPSProxy)
+	}
 	for _, name := range []string{"PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
 		if value, ok := os.LookupEnv(name); ok {
 			command.Env = append(command.Env, name+"="+value)

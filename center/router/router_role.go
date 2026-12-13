@@ -1,7 +1,9 @@
 package router
 
 import (
+	"github.com/ccfos/nightingale/v6/center/siteaccess"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/ccfos/nightingale/v6/center/cconf"
@@ -30,6 +32,10 @@ func (rt *Router) permsGets(c *gin.Context) {
 	}
 
 	lst, err := models.OperationsOfRole(rt.Ctx, strings.Fields(user.Roles))
+	if managedWeb(c) {
+		lst = slices.DeleteFunc(lst, func(op string) bool { return !siteaccess.NativeOperation(op) })
+		lst = append(lst, "/landing")
+	}
 	ginx.NewRender(c).Data(lst, err)
 }
 

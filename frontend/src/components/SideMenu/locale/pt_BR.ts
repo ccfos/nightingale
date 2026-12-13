@@ -12,6 +12,7 @@ const pt_BR = {
   "menu": {
     cmdb: 'CMDB',
     rack_views: 'Rack views',
+    topology: 'Mapas de topologia',
     "infrastructure": "Infraestrutura",
     "business_group": "Grupo de negócio",
     "devices": "Lista de dispositivos",

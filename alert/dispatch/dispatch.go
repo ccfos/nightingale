@@ -24,6 +24,7 @@ import (
 	"github.com/ccfos/nightingale/v6/models"
 	"github.com/ccfos/nightingale/v6/pkg/ctx"
 	"github.com/ccfos/nightingale/v6/pkg/externalpush"
+	"github.com/ccfos/nightingale/v6/pkg/siteevent"
 
 	"github.com/toolkits/pkg/logger"
 )
@@ -222,13 +223,22 @@ func (e *Dispatch) handleEventWithNotifyRule(eventOrigin *models.AlertCurEvent, 
 				// TODO: 例外应按 request_config 是否引用 $tpl 判定，而不是按 ident 硬编码，
 				// 免得前后端两份例外清单再次漂移。
 				if notifyChannel.RequestType != "flashduty" && notifyChannel.RequestType != "pagerduty" &&
-					notifyChannel.Ident != "callback" && notifyChannel.RequestType != models.ExternalPushType && messageTemplate == nil {
+					notifyChannel.Ident != "callback" && notifyChannel.RequestType != models.ExternalPushType &&
+					notifyChannel.RequestType != models.RequestTypePlatform20 && messageTemplate == nil {
 					logger.Warningf("notify_id: %d, channel_name: %v, event:%s, template_id: %d, message_template not found", notifyRuleId, notifyChannel.Ident, eventCopy.Hash, notifyRule.NotifyConfigs[i].TemplateID)
 					sender.NotifyRecord(e.ctx, []*models.AlertCurEvent{eventCopy}, notifyRuleId, notifyChannel.Name, "", "", errors.New("message_template not found"))
 
 					continue
 				}
 
+				if notifyChannel.Enable {
+					if sink := siteevent.FromContext(e.ctx.Ctx); sink != nil && !eventCopy.IsRecovered {
+						ids := siteRecipientIDs(&notifyRule.NotifyConfigs[i], e.userGroupCache)
+						if err := sink(e.ctx.Ctx, eventCopy.Id, notifyRuleId, ids); err != nil {
+							logger.Warningf("queue site alert candidates: %v", err)
+						}
+					}
+				}
 				if notifyChannel.RequestType == models.ExternalPushType {
 					if notifyChannel.Enable {
 						batch.add(externalpush.Submission{ChannelID: notifyChannel.ID, NotifyRuleID: notifyRuleId, Params: notifyRule.NotifyConfigs[i].Params, Event: eventCopy})
@@ -651,7 +661,8 @@ func SendNotifyRuleMessage(ctx *ctx.Context, userCache *memsto.UserCacheType, us
 	tplContent := make(map[string]interface{})
 	// flashduty / pagerduty 直接从 event 字段构造 payload，不需要模板，
 	// 与 dispatch 入口处 messageTemplate 的可空判断保持一致，避免 nil 解引用。
-	if notifyChannel.RequestType != "flashduty" && notifyChannel.RequestType != "pagerduty" && messageTemplate != nil {
+	if notifyChannel.RequestType != "flashduty" && notifyChannel.RequestType != "pagerduty" &&
+		notifyChannel.RequestType != models.RequestTypePlatform20 && messageTemplate != nil {
 		// 原生对接的媒介按纯文本渲染，其余沿用各自的既有分支（见 RenderEventForChannel）
 		tplContent = messageTemplate.RenderEventForChannel(notifyChannel.RequestType, events, siteInfo.SiteUrl)
 	}
@@ -867,7 +878,17 @@ func (e *Dispatch) CleanupNotifyMuted(event *models.AlertCurEvent) {
 func (e *Dispatch) Send(rule *models.AlertRule, event *models.AlertCurEvent, notifyTarget *NotifyTarget, isSubscribe bool) {
 	needSend := e.BeforeSenderHook(event)
 	if needSend {
-		for channel, uids := range notifyTarget.ToChannelUserMap() {
+		routes := notifyTarget.ToChannelUserMap()
+		if sink := siteevent.FromContext(e.ctx.Ctx); sink != nil && !event.IsRecovered {
+			var recipients []int64
+			for _, ids := range routes {
+				recipients = append(recipients, ids...)
+			}
+			if err := sink(e.ctx.Ctx, event.Id, rule.Id, recipients); err != nil {
+				logger.Warningf("queue site alert candidates: %v", err)
+			}
+		}
+		for channel, uids := range routes {
 			msgCtx := sender.BuildMessageContext(e.ctx, rule, []*models.AlertCurEvent{event},
 				uids, e.userCache, e.Astats)
 			e.RwLock.RLock()
@@ -1060,4 +1081,14 @@ func getSendTarget(customParams map[string]string, sendtos []string) string {
 		return target
 	}
 	return strings.Join(sendtos, ",")
+}
+
+func siteRecipientIDs(config *models.NotifyConfig, groups *memsto.UserGroupCacheType) []int64 {
+	ids := config.ParseUserIDs()
+	if groups != nil {
+		for _, group := range groups.GetByUserGroupIds(config.ParseUserGroupIDs()) {
+			ids = append(ids, group.UserIds...)
+		}
+	}
+	return ids
 }

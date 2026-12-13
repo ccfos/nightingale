@@ -12,6 +12,7 @@ const ko_KR = {
   "menu": {
     cmdb: 'CMDB',
     rack_views: 'Rack views',
+    topology: '토폴로지 맵',
     "infrastructure": "인프라",
     "business_group": "비즈니스 그룹",
     "devices": "장비 목록",

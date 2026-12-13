@@ -11,6 +11,7 @@ import (
 
 	"github.com/ccfos/nightingale/v6/aiagent/a2a"
 	"github.com/ccfos/nightingale/v6/center/cstats"
+	"github.com/ccfos/nightingale/v6/center/siteaccess"
 	"github.com/ccfos/nightingale/v6/models"
 	"github.com/ccfos/nightingale/v6/pkg/ginx"
 
@@ -27,6 +28,8 @@ const (
 type AccessDetails struct {
 	AccessUuid   string
 	UserIdentity string
+	ManagedLAN   bool
+	LANVersion   uint64
 }
 
 func (rt *Router) handleProxyUser(c *gin.Context) *models.User {
@@ -68,8 +71,10 @@ func (rt *Router) handleProxyUser(c *gin.Context) *models.User {
 func (rt *Router) proxyAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user := rt.handleProxyUser(c)
-		c.Set("userid", user.Id)
-		c.Set("username", user.Username)
+		if !rt.unmanagedSiteUser(c, user.Id) {
+			ginx.Bomb(http.StatusUnauthorized, "site identity login required")
+		}
+		rt.setAuthUser(c, user.Id, user.Username)
 		c.Next()
 	}
 }
@@ -111,6 +116,16 @@ func (rt *Router) setAuthUser(c *gin.Context, userid int64, username string) {
 		ginx.Bomb(http.StatusUnauthorized, models.ErrUserDisabled)
 	}
 
+	allowed, readOnly := rt.siteLANAccess(c, userid, c.GetBool(managedLANSessionKey), c.GetUint64(lanVersionKey), true)
+	if !allowed {
+		ginx.Bomb(http.StatusUnauthorized, "site access is no longer available")
+	}
+	if readOnly {
+		if !safeLANRead(c.Request.Method, c.FullPath()) {
+			ginx.Bomb(http.StatusForbidden, "site access is temporarily read-only")
+		}
+		c.Set(lanReadonlyKey, true)
+	}
 	c.Set("userid", userid)
 	c.Set("username", username)
 }
@@ -198,6 +213,8 @@ func (rt *Router) tokenAuth() gin.HandlerFunc {
 			ginx.Bomb(http.StatusUnauthorized, "unauthorized")
 		}
 
+		c.Set(managedLANSessionKey, metadata.ManagedLAN)
+		c.Set(lanVersionKey, metadata.LANVersion)
 		rt.setAuthUser(c, userid, arr[1])
 
 		c.Next()
@@ -209,10 +226,18 @@ func (rt *Router) Auth() gin.HandlerFunc {
 }
 
 func (rt *Router) auth() gin.HandlerFunc {
+	ordinary := rt.tokenAuth()
 	if rt.HTTP.ProxyAuth.Enable {
-		return rt.proxyAuth()
-	} else {
-		return rt.tokenAuth()
+		ordinary = rt.proxyAuth()
+	}
+	return func(c *gin.Context) {
+		if identity, ok := siteaccess.ManagedIdentity(c.Request.Context()); ok {
+			c.Set("userid", identity.UserID)
+			c.Set("username", identity.Username)
+			c.Next()
+			return
+		}
+		ordinary(c)
 	}
 }
 
@@ -242,9 +267,13 @@ func (rt *Router) User() gin.HandlerFunc {
 
 func (rt *Router) user() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		username := c.MustGet("username").(string)
-
-		user, err := models.UserGetByUsername(rt.Ctx, username)
+		var user *models.User
+		var err error
+		if id, ok := c.Get("userid"); ok {
+			user, err = models.UserGetById(rt.Ctx, id.(int64))
+		} else {
+			user, err = models.UserGetByUsername(rt.Ctx, c.MustGet("username").(string))
+		}
 		if err != nil {
 			ginx.Bomb(http.StatusUnauthorized, "unauthorized")
 		}
@@ -281,7 +310,9 @@ func (rt *Router) userGroupWrite() gin.HandlerFunc {
 func (rt *Router) bgro() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		me := c.MustGet("user").(*models.User)
-		bg := BusiGroup(rt.Ctx, ginx.UrlParamInt64(c, "id"))
+		gid := ginx.UrlParamInt64(c, "id")
+		checkManagedWebGroup(c, gid)
+		bg := BusiGroup(rt.Ctx, gid)
 
 		can, err := me.CanDoBusiGroup(rt.Ctx, bg)
 		ginx.Dangerous(err)
@@ -303,7 +334,9 @@ func (rt *Router) Bgrw() gin.HandlerFunc {
 func (rt *Router) bgrw() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		me := c.MustGet("user").(*models.User)
-		bg := BusiGroup(rt.Ctx, ginx.UrlParamInt64(c, "id"))
+		gid := ginx.UrlParamInt64(c, "id")
+		checkManagedWebGroup(c, gid)
+		bg := BusiGroup(rt.Ctx, gid)
 
 		can, err := me.CanDoBusiGroup(rt.Ctx, bg, "rw")
 		ginx.Dangerous(err)
@@ -319,6 +352,7 @@ func (rt *Router) bgrw() gin.HandlerFunc {
 
 // bgrwCheck 要逐渐替换掉bgrw方法，更安全
 func (rt *Router) bgrwCheck(c *gin.Context, bgid int64) {
+	checkManagedWebGroup(c, bgid)
 	me := c.MustGet("user").(*models.User)
 	bg := BusiGroup(rt.Ctx, bgid)
 
@@ -346,6 +380,7 @@ func (rt *Router) bgrwChecks(c *gin.Context, bgids []int64) {
 }
 
 func (rt *Router) bgroCheck(c *gin.Context, bgid int64) {
+	checkManagedWebGroup(c, bgid)
 	me := c.MustGet("user").(*models.User)
 	bg := BusiGroup(rt.Ctx, bgid)
 
@@ -368,6 +403,7 @@ func (rt *Router) bgroCheck(c *gin.Context, bgid int64) {
 // permission question instead: admins still get through, everyone else gets a
 // plain 403. A bgid of 0 lands in the same branch for the same reason.
 func (rt *Router) bgroCheckAllowMissing(c *gin.Context, bgid int64) {
+	checkManagedWebGroup(c, bgid)
 	me := c.MustGet("user").(*models.User)
 
 	bg, err := models.BusiGroupGetById(rt.Ctx, bgid)
@@ -459,9 +495,17 @@ func (rt *Router) extractTokenMetadata(r *http.Request) (*AccessDetails, error) 
 			return nil, errors.New("unauthorized")
 		}
 
+		identity, ok := claims["user_identity"].(string)
+		if !ok || val != identity {
+			return nil, errors.New("unauthorized")
+		}
+		managedLAN, _ := claims[managedLANClaim].(bool)
+		version, err := lanSessionVersion(claims)
+		if err != nil {
+			return nil, errors.New("invalid site session version")
+		}
 		return &AccessDetails{
-			AccessUuid:   accessUuid,
-			UserIdentity: claims["user_identity"].(string),
+			AccessUuid: accessUuid, UserIdentity: identity, ManagedLAN: managedLAN, LANVersion: version,
 		}, nil
 	}
 
@@ -604,6 +648,10 @@ type TokenDetails struct {
 }
 
 func (rt *Router) createTokens(signingKey, userIdentity string) (*TokenDetails, error) {
+	return rt.createSessionTokens(signingKey, userIdentity, false, 0)
+}
+
+func (rt *Router) createSessionTokens(signingKey, userIdentity string, managedLAN bool, sessionVersion uint64) (*TokenDetails, error) {
 	td := &TokenDetails{}
 	td.AtExpires = time.Now().Add(time.Minute * time.Duration(rt.HTTP.JWTAuth.AccessExpired)).Unix()
 	td.AccessUuid = uuid.NewString()
@@ -618,6 +666,10 @@ func (rt *Router) createTokens(signingKey, userIdentity string) (*TokenDetails, 
 	atClaims["access_uuid"] = td.AccessUuid
 	atClaims["user_identity"] = userIdentity
 	atClaims["exp"] = td.AtExpires
+	if managedLAN {
+		atClaims[managedLANClaim] = true
+		atClaims[lanVersionClaim] = strconv.FormatUint(sessionVersion, 10)
+	}
 	at := jwt.NewWithClaims(jwt.SigningMethodHS256, atClaims)
 	td.AccessToken, err = at.SignedString([]byte(signingKey))
 	if err != nil {
@@ -629,6 +681,10 @@ func (rt *Router) createTokens(signingKey, userIdentity string) (*TokenDetails, 
 	rtClaims["refresh_uuid"] = td.RefreshUuid
 	rtClaims["user_identity"] = userIdentity
 	rtClaims["exp"] = td.RtExpires
+	if managedLAN {
+		rtClaims[managedLANClaim] = true
+		rtClaims[lanVersionClaim] = strconv.FormatUint(sessionVersion, 10)
+	}
 	jrt := jwt.NewWithClaims(jwt.SigningMethodHS256, rtClaims)
 	td.RefreshToken, err = jrt.SignedString([]byte(signingKey))
 	if err != nil {

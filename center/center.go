@@ -21,6 +21,7 @@ import (
 	"github.com/ccfos/nightingale/v6/center/integration"
 	"github.com/ccfos/nightingale/v6/center/metas"
 	centerrt "github.com/ccfos/nightingale/v6/center/router"
+	"github.com/ccfos/nightingale/v6/center/siteaccess"
 	"github.com/ccfos/nightingale/v6/center/sso"
 	"github.com/ccfos/nightingale/v6/conf"
 	"github.com/ccfos/nightingale/v6/cron"
@@ -41,6 +42,8 @@ import (
 	"github.com/ccfos/nightingale/v6/pkg/macros"
 	"github.com/ccfos/nightingale/v6/pkg/remoteaccess"
 	"github.com/ccfos/nightingale/v6/pkg/remotediag"
+	"github.com/ccfos/nightingale/v6/pkg/siteevent"
+	"github.com/ccfos/nightingale/v6/pkg/topology"
 	"github.com/ccfos/nightingale/v6/pkg/version"
 	"github.com/ccfos/nightingale/v6/prom"
 	"github.com/ccfos/nightingale/v6/pushgw/idents"
@@ -111,6 +114,29 @@ func Initialize(configDir string, cryptoKey string) (func(), error) {
 	redis, err = storage.NewRedis(config.Redis)
 	if err != nil {
 		return nil, err
+	}
+
+	siteCtx, stopSite := context.WithCancel(ctx.Ctx)
+	siteReady := false
+	defer func() {
+		if !siteReady {
+			stopSite()
+		}
+	}()
+	var managedSite *siteaccess.Service
+	if config.Center.SiteAccess.Enable {
+		managedSite, err = siteaccess.New(config.Center.SiteAccess, db, redis)
+		if err != nil {
+			logger.Errorf("site access unavailable: %v", err)
+		} else if err = managedSite.Serve(siteCtx, config.Center.UseFileAssets); err != nil {
+			logger.Errorf("site access ingress unavailable: %v", err)
+			managedSite = nil
+		} else {
+			if config.Center.SiteAccess.AlertPush {
+				ctx.Ctx = siteevent.WithSink(ctx.Ctx, managedSite.QueueAlert)
+			}
+			managedSite.Start(siteCtx)
+		}
 	}
 
 	metas := metas.New(redis)
@@ -222,6 +248,7 @@ func Initialize(configDir string, cryptoKey string) (func(), error) {
 	// categrafMeta 反查「机器指标写进了哪个数据源」要读 writer 地址；单独赋值而非
 	// 加进 New 的参数表，避免动到嵌入方（企业版）调用的函数签名。
 	centerRouter.Pushgw = config.Pushgw
+	centerRouter.SiteAccess = managedSite
 	if config.Center.RemoteDiagnostics.KeyFile != "" {
 		keys, e := remoteaccess.LoadKeyring(config.Center.RemoteDiagnostics.KeyFile)
 		if e != nil {
@@ -233,6 +260,7 @@ func Initialize(configDir string, cryptoKey string) (func(), error) {
 	centerRouter.CMDB = &cmdb.API{Store: cmdbStore}
 	centerRouter.InitOps()
 	centerRouter.InitLibrary()
+	centerRouter.Topology = topology.New(db, config.Center.Topology.DataDir, config.Center.Archives.NodePath, config.Center.Archives.LibreOfficePath)
 	pushgwRouter := pushgwrt.New(config.HTTP, config.Pushgw, config.Alert, targetCache, busiGroupCache, idents, metas, writers, ctx)
 	collectionCancel := func() {}
 	collectionWait := func() {}
@@ -300,17 +328,21 @@ func Initialize(configDir string, cryptoKey string) (func(), error) {
 	opsWait := centerRouter.Ops.Start(opsContext)
 	libraryWait := centerRouter.Library.Start(opsContext)
 	environmentWait := (&environment.Store{DB: db}).Start(opsContext)
+	topologyWait := centerRouter.Topology.Start(opsContext)
 
 	fmt.Printf("please view n9e at  http://%v:%v\n", config.Alert.Heartbeat.IP, config.HTTP.Port)
 	if isRootInit {
 		fmt.Println("username/password: root/root.2020")
 	}
 
+	siteReady = true
 	return func() {
+		stopSite()
 		opsCancel()
 		opsWait()
 		libraryWait()
 		environmentWait()
+		topologyWait()
 		// httpClean 优雅关闭：等在途请求处理完才返回，之后不再有 remote write
 		// 请求进到本地 tsdb，Close 不会与写入竞态
 		httpClean()

@@ -11,7 +11,7 @@ test('report menus, pages and archive APIs are removed while inventory remains a
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const credentials = JSON.parse(readFileSync(process.env.N9E_E2E_CREDENTIALS_FILE!, 'utf8'));
-  await page.goto('/login');
+  await page.goto('/login?admin');
   await page.locator('#username').fill(credentials.username);
   await page.locator('#password').fill(credentials.password);
   await page.locator('button.ant-btn-primary').click();

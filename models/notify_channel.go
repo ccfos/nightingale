@@ -55,6 +55,7 @@ func (ncc *NotifyChannelConfig) TableName() string {
 }
 
 type RequestConfig struct {
+	Platform20RequestConfig        *Platform20RequestConfig        `json:"platform20_request_config,omitempty" gorm:"serializer:json"`
 	ExternalPushConfig             *ExternalPushConfig             `json:"external_push_config,omitempty" gorm:"serializer:json"`
 	HTTPRequestConfig              *HTTPRequestConfig              `json:"http_request_config,omitempty" gorm:"serializer:json"`
 	SMTPRequestConfig              *SMTPRequestConfig              `json:"smtp_request_config,omitempty" gorm:"serializer:json"`
@@ -123,6 +124,7 @@ const (
 )
 
 var nativeRequestTypes = map[string]struct{}{
+	RequestTypePlatform20:        {},
 	RequestTypeJira:              {},
 	RequestTypeDiscord:           {},
 	RequestTypeJSMAlert:          {},
@@ -535,6 +537,10 @@ func GetHTTPClient(nc *NotifyChannelConfig) (*http.Client, error) {
 		insecureSkipVerify = insecureSkipVerify || n.InsecureSkipVerify
 	}
 
+	if nc.RequestType == RequestTypePlatform20 {
+		insecureSkipVerify = false
+	}
+
 	if timeout == 0 {
 		timeout = 10000 // HTTP 默认 10 秒
 	}
@@ -602,9 +608,21 @@ func (ncc *NotifyChannelConfig) Verify() error {
 		ncc.RequestType != "wecomapp" &&
 		ncc.RequestType != ExternalPushType &&
 		!IsNativeRequestType(ncc.RequestType) {
-		return errors.New("invalid request type, must be one of 'http', 'smtp', 'script', 'flashduty', 'pagerduty', 'feishuapp', 'wecomapp', 'jira', 'discord', 'jsm_alert', 'slackwebhook', 'mattermostwebhook', 'teams', 'twilio'")
+		return errors.New("invalid request type, must be one of 'http', 'smtp', 'script', 'flashduty', 'pagerduty', 'feishuapp', 'wecomapp', 'jira', 'discord', 'jsm_alert', 'slackwebhook', 'mattermostwebhook', 'teams', 'twilio', 'platform20'")
 	}
 
+	if ncc.RequestType == RequestTypePlatform20 {
+		if ncc.Ident != RequestTypePlatform20 {
+			return errors.New("2.0 platform push requires its dedicated channel identifier")
+		}
+		var config *Platform20RequestConfig
+		if ncc.RequestConfig != nil {
+			config = ncc.RequestConfig.Platform20RequestConfig
+		}
+		if err := config.Verify(ncc.Enable); err != nil {
+			return err
+		}
+	}
 	if ncc.RequestType == ExternalPushType {
 		if ncc.Ident != ExternalPushType {
 			return errors.New("external push requires its dedicated channel identifier")
@@ -891,6 +909,11 @@ var NotiChMap = []*NotifyChannelConfig{
 			{Key: "cmdb_match_label", CName: "CMDB event label", Type: "string"},
 			{Key: "device_tags_source", CName: "Device tags source", Type: "string"},
 		}}},
+	},
+	{
+		Name: "2.0平台推送", Ident: RequestTypePlatform20, RequestType: RequestTypePlatform20, Enable: false,
+		Description:   "向 GVA 推送 1、2 级故障和恢复，供报警消息模块处理。",
+		RequestConfig: &RequestConfig{Platform20RequestConfig: &Platform20RequestConfig{}},
 	},
 	{
 		Name: "Microsoft Teams", Ident: Teams, RequestType: RequestTypeTeams, Weight: 10, Enable: true,

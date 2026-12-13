@@ -61,6 +61,17 @@ export function getChannelTypeMeta(ident?: string): { logo?: string; label: stri
 export const getNotificationChannelTypes = () => {
   const dt = (key: string) => i18next.t(`${NS}:default_values.${key}`);
   const types = {
+    platform20: {
+      logo: '/image/notification/http.png',
+      type: 'platform20',
+      default_values: {
+        name: dt('platform20_name'),
+        enable: false,
+        request_type: 'platform20',
+        param_config: { user_info: undefined },
+        request_config: { platform20_request_config: { endpoint: '', token: '' } },
+      },
+    },
     external_push: {
       logo: '/image/notification/http.png',
       type: 'external_push',

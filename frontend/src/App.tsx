@@ -34,6 +34,7 @@ import { getN9eConfig } from '@/pages/siteSettings/services';
 import { getDarkMode, updateDarkMode } from '@/utils/darkMode';
 import { getAntdLocale } from '@/utils/antdLocale';
 import { BRAND_ASSETS, PRODUCT_NAME } from '@/utils/branding';
+import { basePrefix } from '@/utils/basePrefix';
 import { AlertSeverityNames, normalizeAlertSeverityNames, setAlertSeverityNames } from '@/utils/alertSeverity';
 import { AiChatProvider, AiChatContainer } from '@/components/AiChatNG';
 import { OnboardingActionsProvider, OnboardingActionModals } from '@/components/OnboardingActions';
@@ -156,7 +157,7 @@ export interface ICommonState {
   logsDefaultRange: IRawTimeRange; // 日志默认时间范围
 }
 
-export const basePrefix = import.meta.env.VITE_PREFIX || '';
+export { basePrefix };
 
 // 可以匿名访问的路由 TODO: job-task output 应该也可以匿名访问
 const anonymousRoutes = [`${basePrefix}/login`, `${basePrefix}/callback`, `${basePrefix}/share/alert-his-events/`];

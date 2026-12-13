@@ -130,6 +130,10 @@ func (rt *Router) datasourceBriefs(c *gin.Context) {
 
 		item.RedactSecrets()
 		item.SettingsJson = safeSettings
+		if managedWeb(c) {
+			item.HTTPJson = models.HTTP{}
+			item.SettingsJson = nil
+		}
 		dss = append(dss, item)
 	}
 

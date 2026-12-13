@@ -8,12 +8,13 @@ import es_ES from './es_ES';
 import id_ID from './id_ID';
 import ko_KR from './ko_KR';
 import fr_FR from './fr_FR';
+import cockpit from './cockpit';
 
 const resources = {
   'n9e-landing': {
-    zh_CN,
-    en_US,
-    zh_HK,
+    zh_CN: { ...zh_CN, cockpit: cockpit.zh_CN },
+    en_US: { ...en_US, cockpit: cockpit.en_US },
+    zh_HK: { ...zh_HK, cockpit: cockpit.zh_HK },
     ja_JP,
     ru_RU,
     pt_BR,

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,8 +70,20 @@ func (rt *Router) targetGets(c *gin.Context) {
 
 	hosts := queryStrListField(c, "hosts", ",", " ", "\n")
 
+	var readonlyGroups []int64
 	var err error
-	if len(bgids) > 0 {
+	if managedWeb(c) || c.GetBool(lanReadonlyKey) {
+		if managedWeb(c) {
+			readonlyGroups = rt.managedWebGroups(c, "/targets", bgids)
+		} else {
+			readonlyGroups = rt.lanReadonlyGroups(c, "/targets", bgids)
+		}
+		if len(readonlyGroups) == 0 {
+			ginx.NewRender(c).Data(gin.H{"list": []*models.Target{}, "total": 0}, nil)
+			return
+		}
+		bgids = readonlyGroups
+	} else if len(bgids) > 0 {
 		for _, gid := range bgids {
 			if gid > 0 {
 				rt.bgroCheck(c, gid)
@@ -95,6 +108,18 @@ func (rt *Router) targetGets(c *gin.Context) {
 		models.BuildTargetWhereWithDsIds(dsIds),
 		models.BuildTargetWhereWithQuery(query),
 		models.BuildTargetWhereWithHosts(hosts),
+	}
+
+	if c.Query("reporting") == "abnormal" {
+		if rt.TargetCache == nil {
+			ginx.Bomb(http.StatusServiceUnavailable, "target reporting status unavailable")
+		}
+		idents := rt.abnormalReportingTargetIdents(c, bgids)
+		if len(idents) == 0 {
+			ginx.NewRender(c).Data(gin.H{"list": []*models.Target{}, "total": 0}, nil)
+			return
+		}
+		options = append(options, models.BuildTargetWhereWithIdents(idents))
 	}
 
 	// downtime 筛选：从缓存获取心跳时间，选择较小的集合用 IN 或 NOT IN 过滤
@@ -124,6 +149,9 @@ func (rt *Router) targetGets(c *gin.Context) {
 
 	for _, t := range list {
 		t.GroupIds = tgs[t.Ident]
+		if readonlyGroups != nil {
+			t.GroupIds = slices.DeleteFunc(slices.Clone(t.GroupIds), func(id int64) bool { return !slices.Contains(readonlyGroups, id) })
+		}
 	}
 
 	if err == nil {
@@ -441,6 +469,10 @@ func (rt *Router) targetUpdateNote(c *gin.Context) {
 	}
 
 	rt.checkTargetPerm(c, f.Idents)
+	if managedWeb(c) {
+		ginx.NewRender(c).Data(failedResults, rt.SiteAccess.UpdateNativeNotes(c.Request.Context(), f.Idents, f.Note))
+		return
+	}
 
 	ginx.NewRender(c).Data(failedResults, models.TargetUpdateNote(rt.Ctx, f.Idents, f.Note))
 }
@@ -659,6 +691,16 @@ func (rt *Router) targetDelByService(c *gin.Context) {
 }
 
 func (rt *Router) checkTargetPerm(c *gin.Context, idents []string) {
+	if managedWeb(c) {
+		links, err := models.TargetBusiGroupsGetAll(rt.Ctx)
+		ginx.Dangerous(err)
+		for _, ident := range idents {
+			if len(links[ident]) == 0 {
+				ginx.Bomb(http.StatusForbidden, "forbidden")
+			}
+			rt.bgrwChecks(c, links[ident])
+		}
+	}
 	CheckTargetPerm(rt.Ctx, c, idents)
 }
 
@@ -727,7 +769,12 @@ func (rt *Router) targetStats(c *gin.Context) {
 	bgids := strx.IdsInt64ForAPI(ginx.QueryStr(c, "gids", ""), ",")
 
 	var err error
-	if len(bgids) > 0 {
+	if managedWeb(c) {
+		bgids = rt.managedWebGroups(c, "/targets", bgids)
+		if len(bgids) == 0 {
+			bgids = []int64{-1}
+		}
+	} else if len(bgids) > 0 {
 		for _, gid := range bgids {
 			if gid > 0 {
 				rt.bgroCheck(c, gid)
@@ -751,42 +798,23 @@ func (rt *Router) targetStats(c *gin.Context) {
 	memUsage := map[string]int64{"-1": 0, "20": 0, "40": 0, "60": 0, "80": 0, "100": 0}
 	cpuUsage := map[string]int64{"-1": 0, "20": 0, "40": 0, "60": 0, "80": 0, "100": 0}
 	versions := make(map[string]int64)
-
-	bgidSet := make(map[int64]struct{}, len(bgids))
-	for _, gid := range bgids {
-		bgidSet[gid] = struct{}{}
-	}
-	hasBgidFilter := len(bgids) > 0
+	reportingGroups := reportingGroupSet(bgids)
 
 	for _, t := range targets {
 		kind := c.Query("collection_kind")
 		if managed[t.Ident] || (rt.Collection != nil && (kind == "snmp" || kind == "mysql" || kind == "managed" || c.Query("collector_id") != "")) {
 			continue
 		}
-		if hasBgidFilter {
-			matched := false
-			if _, ok := bgidSet[0]; ok && len(t.GroupIds) == 0 {
-				matched = true
-			}
-			if !matched {
-				for _, gid := range t.GroupIds {
-					if _, ok := bgidSet[gid]; ok {
-						matched = true
-						break
-					}
-				}
-			}
-			if !matched {
-				continue
-			}
+		if !targetInReportingGroups(t.GroupIds, reportingGroups) {
+			continue
 		}
 
 		count++
 
-		if now-t.BeatTime < 180 {
-			aliveCount++
-		} else {
+		if nativeReportingAbnormal(t.BeatTime, now) {
 			deadCount++
+		} else {
+			aliveCount++
 		}
 
 		if t.CpuNum <= 0 {
@@ -810,7 +838,7 @@ func (rt *Router) targetStats(c *gin.Context) {
 		if state.Health == "healthy" || state.Health == "partial" {
 			aliveCount++
 		}
-		if state.Health == "failed" || state.Health == "interrupted" {
+		if collectionReportingAbnormal(state.Health) {
 			deadCount++
 		}
 		if state.CPUPercent != nil {

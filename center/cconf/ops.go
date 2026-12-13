@@ -108,6 +108,14 @@ ops:
     - name: /targets/bind
       cname: Host - Bind Uncategorized
 
+- name: Topology
+  cname: Topology Maps
+  ops:
+    - name: /targets/topology
+      cname: Topology Maps - View and Download
+    - name: /targets/topology/manage
+      cname: Topology Maps - Upload and Manage
+
 - name: Explorer
   cname: Explorer
   ops:

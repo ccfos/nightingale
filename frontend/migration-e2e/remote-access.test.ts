@@ -12,7 +12,7 @@ test('SSH device credentials stay in the device form and launch through the cons
   const credentials = JSON.parse(readFileSync(process.env.N9E_E2E_CREDENTIALS_FILE!, 'utf8'));
   const info = await (await request.get('/__preview/info')).json();
   expect(info.buildId).toBe(process.env.N9E_E2E_BUILD_ID);
-  await page.goto('/login');
+  await page.goto('/login?admin');
   await page.locator('#username').fill(credentials.username);
   await page.locator('#password').fill(credentials.password);
   await page.locator('button.ant-btn-primary').click();

@@ -7,7 +7,7 @@ import { ReloadOutlined } from '@ant-design/icons';
 
 import { CommonStateContext } from '@/App';
 import PageLayout from '@/components/pageLayout';
-import BusinessGroup2, { getCleanBusinessGroupIds } from '@/components/BusinessGroup';
+import BusinessGroup2 from '@/components/BusinessGroup';
 import { getTargetsCompatibleGids } from '@/components/BusinessGroup/presetFilters';
 import { IS_ENT, IS_PLUS } from '@/utils/constant';
 
@@ -28,8 +28,19 @@ import List from './List';
 export default function index() {
   const { t } = useTranslation(NS);
   const { businessGroup } = useContext(CommonStateContext);
+  const history = useHistory();
+  const location = useLocation();
+  const search = new URLSearchParams(location.search);
+  const requestedIds = search.get('ids') || undefined;
+  const gids = getTargetsCompatibleGids(requestedIds ?? businessGroup.ids);
+  let selectedGroup: string | undefined;
+  if (gids === '-2') {
+    selectedGroup = 'group,-2';
+  } else if (requestedIds) {
+    selectedGroup = search.get('isLeaf') === 'true' ? requestedIds : `group,${requestedIds}`;
+  }
+  const reporting = !IS_PLUS && search.get('reporting') === 'abnormal' ? 'abnormal' : undefined;
 
-  const [gids, setGids] = useState<string | undefined>(() => getTargetsCompatibleGids(businessGroup.ids));
   const [operateType, setOperateType] = useState<OperateType>(OperateType.None);
   const [selectedRows, setSelectedRows] = useState<Item[]>([]);
   const [refreshFlag, setRefreshFlag] = useState<string>();
@@ -70,8 +81,6 @@ export default function index() {
 
   // 换视图的唯一入口：视图开关和「保存的视图」都走这里。
   // 视图写进 URL 好分享，也让刷新之后还停在同一种看法上。
-  const history = useHistory();
-  const location = useLocation();
   const changeViewMode = React.useCallback(
     (mode: 'list' | 'topology') => {
       setViewMode(mode);
@@ -107,10 +116,6 @@ export default function index() {
     }
   }, []);
 
-  useEffect(() => {
-    setGids(getTargetsCompatibleGids(businessGroup.ids));
-  }, [businessGroup.ids]);
-
   // 折叠与刷新两个视图都要：折叠是给主区域腾地方——图比表格更吃空间，
   // 拓扑视图下反而更需要；刷新对一张实时的图更是必需（服务端还有 30 秒缓存，
   // 所以刷新会带一个随机串把那层缓存也绕过去，见 hostTopoGraph 的缓存键）。
@@ -139,18 +144,12 @@ export default function index() {
         <div className='flex gap-[6px] h-full'>
           <BusinessGroup2
             ref={businessGroupRef}
-            // 「公开仪表盘」仅仪表盘页支持；切到机器列表时已将其转换为「全部机器」，
-            // 同步左侧组件的选中值，避免它依据全局的 group,-1 将 URL 回写为 ids=-1。
-            selected={businessGroup.ids === '-1' ? 'group,-2' : undefined}
+            selected={selectedGroup}
             presetFilterTitle={t('default_filter')}
             presetFilters={[
               { value: '0', label: t('ungrouped_targets') },
               { value: '-2', label: t('all_targets') },
             ]}
-            onSelect={(key) => {
-              const ids = getCleanBusinessGroupIds(key);
-              setGids(ids);
-            }}
           />
           <div className='w-full min-w-0 flex flex-col'>
             {/* 视图开关摆在统计卡片上面：它决定下面整块内容是什么，
@@ -192,6 +191,11 @@ export default function index() {
               <List
                 allCollapseNode={allCollapseNode}
                 gids={gids}
+                reporting={reporting}
+                onClearReporting={() => {
+                  search.delete('reporting');
+                  history.replace({ pathname: location.pathname, search: search.toString() });
+                }}
                 filters={hostFilters}
                 setFilters={setHostFilters}
                 selectedRows={selectedRows}

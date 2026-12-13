@@ -24,59 +24,62 @@
     <style>
       .preloader {
         position: fixed;
-        top: 50%;
-        left: 50%;
-        transform: translate(-50%, -50%);
-        flex-direction: column;
-        display: flex;
-        justify-content: center;
-        align-items: center;
-      }
-
-      .preloader__enter {
-        opacity: 0;
-        animation-name: preloader-fade-in;
-        animation-iteration-count: 1;
-        animation-duration: 0.9s;
-        animation-delay: 0.5s;
-        animation-fill-mode: forwards;
+        inset: 0;
+        z-index: 10000;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 14px;
+        padding: 24px;
+        box-sizing: border-box;
+        background: #152737;
+        color: #eaf2fa;
+        text-align: center;
+        font: 15px/1.5 system-ui, 'Microsoft YaHei', sans-serif;
       }
 
       .preloader__bounce {
-        text-align: center;
-        animation-name: preloader-bounce;
-        animation-duration: 0.9s;
-        animation-iteration-count: infinite;
+        animation: preloader-bounce 0.9s infinite;
       }
 
       .preloader__logo {
-        display: inline-block;
-        animation-name: preloader-squash;
-        animation-duration: 0.9s;
-        animation-iteration-count: infinite;
+        display: block;
         width: 60px;
         height: 60px;
-        background-repeat: no-repeat;
-        background-size: contain;
-        background-image: url('/image/brand/mark.svg');
+        animation: preloader-squash 0.9s infinite;
       }
 
-      @keyframes preloader-fade-in {
-        0% {
-          opacity: 0;
-          /*animation-timing-function: linear;*/
-          animation-timing-function: cubic-bezier(0, 0, 0.5, 1);
-        }
-
-        100% {
-          opacity: 1;
-        }
+      .preloader p {
+        margin: 0;
+      }
+      .preloader a {
+        color: #d6c7ff;
+      }
+      .preloader a:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 3px;
+      }
+      .preloader [data-phase],
+      .preloader [data-copy] {
+        display: none;
+      }
+      .preloader[data-state='loading'] [data-phase='loading'],
+      .preloader[data-state='slow'] [data-phase='slow'],
+      .preloader[data-state='failed'] [data-phase='failed'] {
+        display: block;
+      }
+      .preloader[data-state='failed'] .preloader__bounce {
+        display: none;
+      }
+      html[lang='zh-CN'] .preloader [data-copy='zh'],
+      html:not([lang='zh-CN']) .preloader [data-copy='en'] {
+        display: inline;
       }
 
       @keyframes preloader-bounce {
         from,
         to {
-          transform: translateY(0px);
+          transform: translateY(0);
           animation-timing-function: cubic-bezier(0.3, 0, 0.1, 1);
         }
 
@@ -112,30 +115,61 @@
           animation-timing-function: cubic-bezier(0, 0, 0.7, 1);
         }
       }
+      @media (prefers-reduced-motion: reduce) {
+        .preloader__bounce,
+        .preloader__logo {
+          animation: none;
+        }
+      }
     </style>
-    <script src="/js/node-sql-parser@4.10.0_umd_mysql.umd.js"></script>
-    <script src="/js/placement.min.js"></script>
   </head>
 
   <body>
-    <div class="preloader">
-      <div class="preloader__enter">
-        <div class="preloader__bounce">
-          <div class="preloader__logo" aria-live="polite" role="status" aria-label="正在加载致腾慧运维"></div>
-        </div>
+    <div class="preloader" id="app-loading" data-state="loading">
+      <div class="preloader__bounce" aria-hidden="true">
+        <img class="preloader__logo" src="/image/brand/mark.svg" alt="" />
       </div>
+      <div role="status">
+        <p data-phase="loading">
+          <span data-copy="zh">正在加载页面…</span>
+          <span data-copy="en">Loading the page…</span>
+        </p>
+        <p data-phase="slow">
+          <span data-copy="zh">网络较慢，页面仍在加载。你可以继续等待或重新加载。</span>
+          <span data-copy="en">The connection is slow. You can keep waiting or reload the page.</span>
+        </p>
+        <p data-phase="failed">
+          <span data-copy="zh">页面加载失败，请重新加载。</span>
+          <span data-copy="en">The page could not load. Please reload it.</span>
+        </p>
+      </div>
+      <a href="" data-phase="slow"><span data-copy="zh">重新加载</span><span data-copy="en">Reload</span></a>
+      <a href="" data-phase="failed"><span data-copy="zh">重新加载</span><span data-copy="en">Reload</span></a>
     </div>
     <div id="root"></div>
     <div id="hoc-renderer-root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-    <script type="module">
-      // 根据环境变量决定是否加载 Headway widget
-      if (!import.meta.env.VITE_IS_PRO && !import.meta.env.VITE_IS_PRO) {
-        // 动态加载 Headway widget 脚本
-        const script = document.createElement('script');
-        script.src = '/js/widget.js';
-        document.head.appendChild(script);
-      }
+    <script>
+      (() => {
+        let language = navigator.language;
+        try {
+          language = localStorage.getItem('language') || language;
+        } catch {}
+        document.documentElement.lang = /^zh/i.test(language) ? 'zh-CN' : 'en';
+        const loading = document.getElementById('app-loading');
+        setTimeout(() => {
+          if (loading.isConnected && loading.dataset.state === 'loading') loading.dataset.state = 'slow';
+        }, 5000);
+        window.addEventListener(
+          'error',
+          (event) => {
+            if (loading.isConnected && event.target instanceof HTMLScriptElement && event.target.type === 'module') {
+              loading.dataset.state = 'failed';
+            }
+          },
+          true,
+        );
+      })();
     </script>
+    <script type="module" src="/src/bootstrap.ts"></script>
   </body>
 </html>

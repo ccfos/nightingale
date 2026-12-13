@@ -9,7 +9,7 @@ test('AI composer keeps IME confirmation out of the send shortcut', async ({ pag
   expect(info.ready).toBe(true);
 
   const credentials = JSON.parse(readFileSync(process.env.N9E_E2E_CREDENTIALS_FILE!, 'utf8'));
-  await page.goto('/login');
+  await page.goto('/login?admin');
   await page.locator('#username').fill(credentials.username);
   await page.locator('#password').fill(credentials.password);
   await page.locator('button.ant-btn-primary').click();

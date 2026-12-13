@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 
 import { basePrefix, isAnonymousPath } from '@/App';
 import { IS_ENT } from '@/utils/constant';
+import { managedSiteSession } from '@/utils/managedSite';
 import { useIsAuthorized } from '@/components/AuthorizationWrapper';
 import QuickCreateModal from '@/pages/notificationRules/components/RuleDropdownSelect/QuickCreateModal';
 import useOnboardingProgress, { refreshOnboardingProgress } from '@/components/OnboardingProgress/useOnboardingProgress';
@@ -64,7 +65,7 @@ export function OnboardingActionsProvider({ children }: { children: React.ReactN
   // 专业版同样需要这条引导线：中心端下发采集恰恰只在专业版，而它正是「装完机器之后干什么」
   // 最需要接力的一段。企业版另有自己的接入叙事（连 /landing 路由都是 !IS_ENT），维持关闭。
   // 三个动作走的都是 n9e 通用接口（大盘/告警规则导入、通知规则、发送测试），专业版一样有。
-  const enabled = !IS_ENT;
+  const enabled = !IS_ENT && !managedSiteSession;
 
   const packPermitted = useIsAuthorized(ACTION_PERMS.pack);
   const notifyPermitted = useIsAuthorized(ACTION_PERMS.notify);

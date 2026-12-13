@@ -14,7 +14,7 @@ test('CMDB production UI, native ACL, rack moves', async ({ page, request }, tes
   page.on('pageerror', (error) => errors.push(error.message));
   expect((await request.get('/api/cmdb/devices')).status()).toBe(401);
   const credentials = JSON.parse(readFileSync(process.env.N9E_E2E_CREDENTIALS_FILE!, 'utf8'));
-  await page.goto('/login');
+  await page.goto('/login?admin');
   await page.locator('#username').fill(credentials.username);
   await page.locator('#password').fill(credentials.password);
   await page.locator('button.ant-btn-primary').click();

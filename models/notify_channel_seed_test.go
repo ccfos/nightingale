@@ -234,3 +234,33 @@ func TestPlatform10SeedIsSavedOnceAndPreservesConfiguredDraft(t *testing.T) {
 		t.Fatal("restart overwrote administrator configuration or created a duplicate")
 	}
 }
+
+func TestPlatform20SeedIsDisabledAndPreservesOperatorConfiguration(t *testing.T) {
+	c := seedTestDB(t)
+	models.InitNotifyChannel(c)
+	models.InitNotifyChannel(c)
+	rows, err := models.NotifyChannelsGet(c, "ident = ?", models.RequestTypePlatform20)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("expected one preset: count=%d err=%v", len(rows), err)
+	}
+	row := rows[0]
+	if row.Name != "2.0平台推送" || row.Enable || row.RequestConfig.Platform20RequestConfig.Endpoint != "" {
+		t.Fatal("preset must be disabled without a destination")
+	}
+	if err := row.Verify(); err != nil {
+		t.Fatal(err)
+	}
+	edited := *row
+	edited.UpdateBy = "root"
+	edited.RequestConfig = &models.RequestConfig{Platform20RequestConfig: &models.Platform20RequestConfig{
+		Endpoint: "https://gva.example.com/api/site-control/alerts/ingest",
+	}}
+	if err := row.Update(c, edited); err != nil {
+		t.Fatal(err)
+	}
+	models.InitNotifyChannel(c)
+	row, err = models.NotifyChannelGet(c, "id = ?", row.ID)
+	if err != nil || row.Enable || row.RequestConfig.Platform20RequestConfig.Endpoint != edited.RequestConfig.Platform20RequestConfig.Endpoint {
+		t.Fatalf("operator settings were overwritten: %v", err)
+	}
+}

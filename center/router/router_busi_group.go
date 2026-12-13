@@ -2,10 +2,12 @@ package router
 
 import (
 	"net/http"
+	"slices"
 
+	"github.com/ccfos/nightingale/v6/center/siteaccess"
 	"github.com/ccfos/nightingale/v6/models"
-	"github.com/ccfos/nightingale/v6/pkg/strx"
 	"github.com/ccfos/nightingale/v6/pkg/ginx"
+	"github.com/ccfos/nightingale/v6/pkg/strx"
 
 	"github.com/gin-gonic/gin"
 	"github.com/toolkits/pkg/logger"
@@ -112,10 +114,14 @@ func (rt *Router) busiGroupDel(c *gin.Context) {
 func (rt *Router) busiGroupGets(c *gin.Context) {
 	limit := ginx.QueryInt(c, "limit", defaultLimit)
 	query := ginx.QueryStr(c, "query", "")
-	all := ginx.QueryBool(c, "all", false)
+	identity, remote := siteaccess.ManagedIdentity(c.Request.Context())
+	all := !remote && !c.GetBool(lanReadonlyKey) && ginx.QueryBool(c, "all", false)
 
 	me := c.MustGet("user").(*models.User)
 	lst, err := me.BusiGroups(rt.Ctx, limit, query, all)
+	if remote {
+		lst = slices.DeleteFunc(lst, func(group models.BusiGroup) bool { return !slices.Contains(identity.Groups, group.Id) })
+	}
 	if len(lst) == 0 {
 		lst = []models.BusiGroup{}
 	}

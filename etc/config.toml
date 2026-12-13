@@ -158,6 +158,8 @@ EngineName = "default"
 # MaxConcurrentQueries = 2
 
 [Center]
+# Optional path to the OpenVPN connector Unix control socket
+SiteVPNSocket = ""
 MetricsYamlFile = "./etc/metrics.yaml"
 I18NHeaderKey = "X-Language"
 # directory holding the bundled collector packages (categraf tar.gz) served by
@@ -167,6 +169,36 @@ I18NHeaderKey = "X-Language"
 # events older than this are deleted in batches daily at 02:00
 # <= 0 means keep forever (default)
 # CleanAlertHisEventDay = 365
+
+# Optional GVA-managed site surface. Use a private overlay address for Bind.
+# Certificate and signing files are provisioned independently by the operator.
+[Center.SiteAccess]
+Enable = false
+# SiteID = ""
+# TenantID = ""
+# SiteName = ""
+# Bind = "127.0.0.1:9443"
+# ServerCertFile = ""
+# ServerKeyFile = ""
+# IngressCAFile = ""
+# ControlOrigin = ""
+# ControlCAFile = ""
+# ClientCertFile = ""
+# ClientKeyFile = ""
+# GatewayKeyFile = ""
+# MobileKeyFile = ""
+# NotifyKeyFile = ""
+# RemoteOrigin = ""
+# Issuer = ""
+# ClientID = ""
+# OIDCSecretFile = ""
+# AlertPush = false
+# AllowLANReadonlyGrace = false
+# Enable only after installing the Nightingale login theme on this LAN OIDC client.
+# LANBrandedLogin = false
+# Optional fixed local browser origin for the Keycloak administrator recovery link.
+# LANAdminOrigin = "http://192.168.1.10:30301"
+# LANEmergencyUsers = ["emergency-admin"]
 
 # Evidence-based operations handling. Model access and production execution are opt-in.
 [Center.Ops]

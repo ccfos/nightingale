@@ -6,8 +6,8 @@ import (
 
 	"github.com/ccfos/nightingale/v6/models"
 	"github.com/ccfos/nightingale/v6/pkg/flashduty"
-	"github.com/ccfos/nightingale/v6/pkg/strx"
 	"github.com/ccfos/nightingale/v6/pkg/ginx"
+	"github.com/ccfos/nightingale/v6/pkg/strx"
 
 	"github.com/gin-gonic/gin"
 	"github.com/toolkits/pkg/logger"
@@ -15,7 +15,9 @@ import (
 
 func (rt *Router) checkBusiGroupPerm(c *gin.Context) {
 	me := c.MustGet("user").(*models.User)
-	bg := BusiGroup(rt.Ctx, ginx.UrlParamInt64(c, "id"))
+	gid := ginx.UrlParamInt64(c, "id")
+	checkManagedWebGroup(c, gid)
+	bg := BusiGroup(rt.Ctx, gid)
 
 	can, err := me.CanDoBusiGroup(rt.Ctx, bg, ginx.UrlParamStr(c, "perm"))
 	ginx.NewRender(c).Data(can, err)

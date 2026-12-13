@@ -15,7 +15,7 @@ test('compact CMDB search combines keywords, field conditions, alternatives, exp
     errors.push(error.message);
     console.error('CMDB search browser error:', error.message);
   });
-  await page.goto('/login');
+  await page.goto('/login?admin');
   await page.locator('#username').fill(credentials.username);
   await page.locator('#password').fill(credentials.password);
   await page.locator('button.ant-btn-primary').click();

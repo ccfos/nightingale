@@ -67,6 +67,8 @@ Enable = true
 SsoAddr = 'https://idp.example.com/realms/yourrealm'
 ClientId = '<oidc-client-id>'
 ClientSecret = '<oidc-client-secret>'
+ProxyURL = ''                    # optional HTTP(S) forward proxy for OIDC requests
+BackchannelURL = ''              # optional HTTPS or loopback HTTP origin, instead of ProxyURL
 DefaultRoles = ['Standard']      # default roles assigned to JIT-created users
 DefaultTeams = [2]               # default team IDs a JIT-created user joins (may be empty)
 
@@ -76,6 +78,8 @@ Username = 'preferred_username'
 Nickname = 'name'
 Email = 'email'
 ```
+
+For a same-host IdP, `BackchannelURL = 'http://127.0.0.1:18080'` routes discovery and server-to-server requests under the issuer path to the local IdP. Issuer validation, browser authorization and the registered callback still use their public HTTPS URLs.
 
 > Note: RS validates the audience against `[HTTP.RSAuth].Audience`, **not** the OIDC `ClientId` — the two are usually different.
 > The OIDC `ClientId`/`Secret` are only used for the interactive login flow; RS only needs `SsoAddr` (for the issuer/JWKS), `Attributes.Username`, `DefaultRoles`, and `DefaultTeams`.

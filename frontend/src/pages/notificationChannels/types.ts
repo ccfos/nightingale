@@ -139,6 +139,7 @@ export interface ChannelItem {
   param_config: ParamConfig;
   request_type:
     | 'external_push'
+    | 'platform20'
     | 'http'
     | 'smtp'
     | 'script'
@@ -158,6 +159,7 @@ export interface ChannelItem {
     | 'slackwebhook'
     | 'mattermostwebhook';
   request_config: {
+    platform20_request_config?: { endpoint: string; token: string };
     external_push_config?: {
       signing_mode?: 'key_file' | 'test_value';
       signing_key_ref?: string;

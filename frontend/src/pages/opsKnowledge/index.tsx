@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, DatePicker, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tabs, Tag, Upload, message } from 'antd';
 import { UploadOutlined } from '@ant-design/icons';
 import { Link, useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import moment from 'moment';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -12,9 +13,10 @@ import '../opsShared/style.less';
 import ProcedureFields from '../opsShared/ProcedureFields';
 import LibraryDocuments from './LibraryDocuments';
 export default function KnowledgePage() {
+  const { t } = useTranslation('sideMenu');
   const sourceVersion = Number(new URLSearchParams(useLocation().search).get('version')) || 0;
   return (
-    <PageLayout title='运维知识'>
+    <PageLayout title={t('menu.ops_knowledge')}>
       <Tabs key={sourceVersion} defaultActiveKey={sourceVersion ? 'procedures' : 'documents'}>
         <Tabs.TabPane tab='资料知识' key='documents'>
           <LibraryDocuments />

@@ -23,15 +23,17 @@ import { initTheme } from './utils/darkMode';
 import { initFlashcatFrom } from './utils/flashcatFrom';
 import { IS_ENT } from './utils/constant';
 
-// 在页面渲染前初始化主题，避免样式闪烁
-initTheme();
+export function mountApp() {
+  // 在页面渲染前初始化主题，避免样式闪烁
+  initTheme();
 
-// 指向官网/Flashduty/夜莺新官网的链接统一携带 from 渠道参数；非中文界面的旧文档链接跳转到夜莺新官网
-initFlashcatFrom({ getLanguage: () => i18nInit.language, isEnt: IS_ENT });
+  // 指向官网/Flashduty/夜莺新官网的链接统一携带 from 渠道参数；非中文界面的旧文档链接跳转到夜莺新官网
+  initFlashcatFrom({ getLanguage: () => i18nInit.language, isEnt: IS_ENT });
 
-const root = createRoot(document.getElementById('root')!);
-root.render(
-  <I18nextProvider i18n={i18nInit}>
-    <App />
-  </I18nextProvider>,
-);
+  const root = createRoot(document.getElementById('root')!);
+  root.render(
+    <I18nextProvider i18n={i18nInit}>
+      <App />
+    </I18nextProvider>,
+  );
+}

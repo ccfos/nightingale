@@ -29,6 +29,7 @@ import { getProdOptions } from '@/pages/alertRules/Form/components/ProdSelect';
 import DatasourceSelect from '@/components/DatasourceSelect/DatasourceSelect';
 import TimeRangePicker, { getDefaultValue } from '@/components/TimeRangePicker';
 import { IS_ENT } from '@/utils/constant';
+import { managedSiteSession } from '@/utils/managedSite';
 import { BusinessGroupSelectWithAll } from '@/components/BusinessGroup';
 import { deleteAlertEventsModal } from './shared';
 import Card from './card';
@@ -42,10 +43,11 @@ import BatchAckBtn from 'plus:/parcels/Event/Acknowledge/BatchAckBtn';
 const CACHE_KEY = 'alert_active_events_range';
 const getFilter = (query) => {
   return {
-    range: getDefaultValue(CACHE_KEY, undefined),
+    range: query.range === 'all' ? undefined : getDefaultValue(CACHE_KEY, undefined),
     datasource_ids: query.datasource_ids ? _.split(query.datasource_ids, ',').map(Number) : [],
     bgid: query.bgid ? Number(query.bgid) : undefined,
     severity: query.severity ? Number(query.severity) : undefined,
+    my_groups: query.my_groups === 'true' ? true : undefined,
     query: query.query,
     is_recovered: query.is_recovered ? Number(query.is_recovered) : undefined,
     rule_prods: query.rule_prods ? _.split(query.rule_prods, ',') : [],
@@ -56,18 +58,19 @@ export { SeverityColor, deleteAlertEventsModal } from './shared';
 
 const Event: React.FC = () => {
   const { t } = useTranslation('AlertCurEvents');
-  const [view, setView] = useState<'card' | 'list'>('card');
   const { feats } = useContext(CommonStateContext);
   const location = useLocation();
   const history = useHistory();
   const query = queryString.parse(location.search);
+  const view = query.view === 'list' || managedSiteSession ? 'list' : 'card';
   const filter = getFilter(query);
-  const setFilter = (newFilter) => {
+  const setFilter = (newFilter: typeof filter, routeOverrides: Record<string, string | undefined> = {}) => {
     history.replace({
       pathname: location.pathname,
       search: queryString.stringify({
         ...query,
         ..._.omit(newFilter, 'range'), // range 仍然通过 loclalStorage 存储
+        ...routeOverrides,
       }),
     });
   };
@@ -94,17 +97,14 @@ const Event: React.FC = () => {
     return (
       <Row justify='space-between' style={{ width: '100%' }}>
         <Space>
-          <Button icon={<AppstoreOutlined />} onClick={() => setView('card')} />
-          <Button icon={<UnorderedListOutlined />} onClick={() => setView('list')} />
+          {!managedSiteSession && <Button icon={<AppstoreOutlined />} onClick={() => setFilter(filter, { view: 'card' })} />}
+          <Button icon={<UnorderedListOutlined />} onClick={() => setFilter(filter, { view: 'list' })} />
           <TimeRangePicker
             allowClear
             localKey={CACHE_KEY}
             value={filter.range}
             onChange={(val) => {
-              setFilter({
-                ...filter,
-                range: val,
-              });
+              setFilter({ ...filter, range: val }, { range: undefined });
             }}
             dateFormat='YYYY-MM-DD HH:mm:ss'
           />
@@ -236,6 +236,7 @@ const Event: React.FC = () => {
     { range: filter.range },
     filter.datasource_ids.length ? { datasource_ids: filter.datasource_ids } : {},
     filter.severity ? { severity: filter.severity } : {},
+    filter.my_groups ? { my_groups: true } : {},
     filter.query ? { query: filter.query } : {},
     { bgid: filter.bgid },
     filter.rule_prods.length ? { rule_prods: _.join(filter.rule_prods, ',') } : {},

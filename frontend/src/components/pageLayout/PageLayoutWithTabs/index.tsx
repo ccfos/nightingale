@@ -19,7 +19,7 @@ import { useHistory, useLocation } from 'react-router-dom';
 import querystring from 'query-string';
 import { useTranslation } from 'react-i18next';
 import { Space, Button } from 'antd';
-import { RollbackOutlined, HistoryOutlined, GithubOutlined, CalendarOutlined } from '@ant-design/icons';
+import { RollbackOutlined, HistoryOutlined } from '@ant-design/icons';
 
 import AdvancedWrap, { License } from '@/components/AdvancedWrap';
 import { CommonStateContext } from '@/App';
@@ -27,6 +27,7 @@ import { IS_ENT, IS_PLUS } from '@/utils/constant';
 import { findMenuByPath, getCurrentMenuList } from '@/components/SideMenu/utils';
 import { MenuMatchResult } from '@/components/SideMenu/types';
 import FlashAiButton from '@/components/AiChatNG/FlashAiButton';
+import { managedSiteSession } from '@/utils/managedSite';
 
 import DocLink, { getProductDocumentLink } from './DocLink';
 import PageDocLink, { shouldShowPageDocLink } from './PageDocLink';
@@ -55,6 +56,7 @@ interface IPageLayoutProps {
   tabGroup?: string;
   docButtonText?: string;
   headerCenter?: ReactNode;
+  hideUpstreamActions?: boolean;
 }
 
 const PageLayout: React.FC<IPageLayoutProps> = ({
@@ -71,8 +73,9 @@ const PageLayout: React.FC<IPageLayoutProps> = ({
   tabGroup,
   docButtonText,
   headerCenter,
+  hideUpstreamActions,
 }) => {
-  const { t, i18n } = useTranslation('pageLayout');
+  const { i18n } = useTranslation('pageLayout');
   const history = useHistory();
   const location = useLocation();
   const query = querystring.parse(location.search);
@@ -90,7 +93,7 @@ const PageLayout: React.FC<IPageLayoutProps> = ({
   }, [location.pathname]);
 
   useLayoutEffect(() => {
-    if (!IS_ENT && !IS_PLUS) {
+    if (!hideUpstreamActions && !IS_ENT && !IS_PLUS) {
       // 如果 Headway 不存在，则每隔 1 秒尝试初始化一次
       const timer = setInterval(() => {
         if ((window as any).Headway) {
@@ -101,8 +104,9 @@ const PageLayout: React.FC<IPageLayoutProps> = ({
           });
         }
       }, 1000);
+      return () => clearInterval(timer);
     }
-  }, [i18n.language]);
+  }, [hideUpstreamActions, i18n.language]);
 
   return (
     <div className={'page-wrapper'}>
@@ -140,7 +144,7 @@ const PageLayout: React.FC<IPageLayoutProps> = ({
                     </div>
                   )}
                   <TabMenu currentMenu={currentMenu} />
-                  {shouldShowPageDocLink(doc) && <PageDocLink link={doc} buttonText={docButtonText} />}
+                  {!hideUpstreamActions && shouldShowPageDocLink(doc) && <PageDocLink link={doc} buttonText={docButtonText} />}
                 </div>
 
                 {headerCenter && <div className='overflow-hidden whitespace-nowrap'>{headerCenter}</div>}
@@ -148,31 +152,15 @@ const PageLayout: React.FC<IPageLayoutProps> = ({
                 <div className={'page-header-right-area flex-shrink-0'} style={{ display: sessionStorage.getItem('menuHide') === '1' ? 'none' : undefined }}>
                   <span className='page-layout-intro-container'>{introIcon}</span>
                   <div className='page-header-action-group'>
-                    <Version />
-                    {!IS_ENT && !IS_PLUS && (
+                    <Version showUpdateNotice={!hideUpstreamActions} />
+                    {!hideUpstreamActions && !IS_ENT && !IS_PLUS && (
                       <Button size='small' type='text' icon={<HistoryOutlined />} className='relative'>
                         <div className='product-changelog absolute bottom-[2px] left-[7px]'></div>
                       </Button>
                     )}
-                    <FlashAiButton />
+                    {!managedSiteSession && <FlashAiButton />}
                     {rightArea}
-                    <DocLink link={documentUrl} />
-                    {!IS_ENT && !IS_PLUS && (
-                      <Button className='text-hint text-[11px]' target='_blank' href='https://github.com/ccfos/nightingale/issues' size='small' icon={<GithubOutlined />}>
-                        {t('submit_issue')}
-                      </Button>
-                    )}
-                    {!IS_ENT && !IS_PLUS && ['zh_CN', 'zh_HK'].includes(i18n.language) && (
-                      <Button
-                        className='text-hint text-[11px]'
-                        target='_blank'
-                        href='https://c9xudyniiq.feishu.cn/scheduler/00d06ce64941261b'
-                        size='small'
-                        icon={<CalendarOutlined />}
-                      >
-                        {t('book_meeting')}
-                      </Button>
-                    )}
+                    {!hideUpstreamActions && (IS_ENT || IS_PLUS) && <DocLink link={documentUrl} />}
                     <AdvancedWrap var='VITE_IS_PRO,VITE_IS_ENT'>
                       <License />
                     </AdvancedWrap>

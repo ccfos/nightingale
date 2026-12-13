@@ -19,6 +19,7 @@ import { useLocation } from 'react-router';
 import queryString from 'query-string';
 import { authCallback } from '@/services/login';
 import { AccessTokenKey } from '@/utils/constant';
+import { loginReturnPath } from '@/utils/loginNavigation';
 import CallbackFailed from './CallbackFailed';
 
 export default function index() {
@@ -37,7 +38,7 @@ export default function index() {
           if (res.dat && res.dat.access_token && res.dat.refresh_token) {
             localStorage.setItem(AccessTokenKey, res.dat.access_token);
             localStorage.setItem('refresh_token', res.dat.refresh_token);
-            window.location.href = res.dat.redirect;
+            window.location.href = loginReturnPath(res.dat.redirect);
           } else {
             console.log(res.dat);
           }

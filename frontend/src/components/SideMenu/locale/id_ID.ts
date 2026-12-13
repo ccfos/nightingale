@@ -12,6 +12,7 @@ const id_ID = {
   "menu": {
     cmdb: 'CMDB',
     rack_views: 'Rack views',
+    topology: 'Peta topologi',
     "infrastructure": "Infrastruktur",
     "business_group": "Grup bisnis",
     "devices": "Daftar perangkat",

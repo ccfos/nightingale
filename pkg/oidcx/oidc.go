@@ -2,9 +2,17 @@ package oidcx
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -12,8 +20,6 @@ import (
 	"github.com/ccfos/nightingale/v6/storage"
 
 	oidc "github.com/coreos/go-oidc"
-	"github.com/google/uuid"
-	"github.com/toolkits/pkg/logger"
 	"golang.org/x/oauth2"
 )
 
@@ -50,6 +56,8 @@ type Config struct {
 	ClientSecret    string
 	CoverAttributes bool
 	SkipTlsVerify   bool
+	ProxyURL        string
+	BackchannelURL  string
 	Attributes      struct {
 		Username string
 		Nickname string
@@ -94,18 +102,13 @@ func (s *SsoClient) Reload(cf Config) error {
 	s.DisplayName = cf.DisplayName
 	s.DefaultRoles = cf.DefaultRoles
 	s.DefaultTeams = cf.DefaultTeams
-	s.Ctx = context.Background()
-
-	if cf.SkipTlsVerify {
-		transport := &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		}
-
-		// Create an HTTP client that uses our custom transport
-		client := &http.Client{Transport: transport}
-		s.Ctx = context.WithValue(s.Ctx, oauth2.HTTPClient, client)
+	client, err := oidcHTTPClient(cf)
+	if err != nil {
+		return err
 	}
-
+	// Keep the provider's JWKS context alive after discovery, while still
+	// bounding discovery, key loads, token exchange and userinfo HTTP calls.
+	s.Ctx = context.WithValue(context.Background(), oauth2.HTTPClient, client)
 	provider, err := oidc.NewProvider(s.Ctx, cf.SsoAddr)
 	if err != nil {
 		return err
@@ -129,6 +132,62 @@ func (s *SsoClient) Reload(cf Config) error {
 	}
 
 	return nil
+}
+
+func oidcHTTPClient(cf Config) (*http.Client, error) {
+	if cf.ProxyURL != "" && cf.BackchannelURL != "" {
+		return nil, fmt.Errorf("OIDC ProxyURL and BackchannelURL cannot be combined")
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if cf.SkipTlsVerify {
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	}
+	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+	if cf.ProxyURL != "" {
+		proxy, err := url.Parse(cf.ProxyURL)
+		if err != nil || proxy.Hostname() == "" || (proxy.Scheme != "http" && proxy.Scheme != "https") ||
+			proxy.User != nil || proxy.Path != "" || proxy.RawQuery != "" || proxy.Fragment != "" {
+			return nil, fmt.Errorf("invalid OIDC proxy URL")
+		}
+		transport.Proxy = http.ProxyURL(proxy)
+	}
+	if cf.BackchannelURL != "" {
+		issuer, err := url.Parse(cf.SsoAddr)
+		if err != nil || issuer.Scheme != "https" || issuer.Hostname() == "" {
+			return nil, fmt.Errorf("OIDC backchannel requires a public HTTPS issuer")
+		}
+		backend, err := url.Parse(cf.BackchannelURL)
+		if err != nil || backend.Hostname() == "" ||
+			(backend.Scheme != "https" && (backend.Scheme != "http" || !net.ParseIP(backend.Hostname()).IsLoopback())) ||
+			backend.User != nil || (backend.Path != "" && backend.Path != "/") || backend.RawQuery != "" || backend.Fragment != "" {
+			return nil, fmt.Errorf("OIDC backchannel must be an HTTPS or loopback HTTP origin")
+		}
+		transport.Proxy = nil
+		client.Transport = backchannelTransport{transport: transport, issuer: issuer, backend: backend}
+	}
+	return client, nil
+}
+
+// Keep public issuer verification and authorization URLs while routing
+// requests under the issuer path to the configured server-side origin.
+type backchannelTransport struct {
+	transport http.RoundTripper
+	issuer    *url.URL
+	backend   *url.URL
+}
+
+func (t backchannelTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	path := strings.TrimRight(t.issuer.Path, "/")
+	if req.URL.Scheme != t.issuer.Scheme || req.URL.Host != t.issuer.Host ||
+		(req.URL.Path != path && !strings.HasPrefix(req.URL.Path, path+"/")) {
+		return t.transport.RoundTrip(req)
+	}
+	local := req.Clone(req.Context())
+	local.Host = req.URL.Host
+	local.URL.Scheme, local.URL.Host = t.backend.Scheme, t.backend.Host
+	local.Header.Set("X-Forwarded-Host", req.URL.Host)
+	local.Header.Set("X-Forwarded-Proto", req.URL.Scheme)
+	return t.transport.RoundTrip(local)
 }
 
 func (s *SsoClient) GetDisplayName() string {
@@ -163,50 +222,109 @@ func wrapStateKey(key string) string {
 	return "n9e_oidc_" + key
 }
 
-// Authorize return the sso authorize location with state
+type loginFlow struct {
+	Redirect string
+	Browser  string
+	Verifier string
+	Nonce    string
+}
+
+func flowToken() string {
+	var bytes [32]byte
+	_, _ = rand.Read(bytes[:])
+	return base64.RawURLEncoding.EncodeToString(bytes[:])
+}
+
+// Authorize retains the protocol entry point for non-browser callers.
 func (s *SsoClient) Authorize(redis storage.Redis, redirect string) (string, error) {
+	return s.AuthorizeBrowser(context.Background(), redis, redirect, "")
+}
+
+// AuthorizeBrowser binds the authorization code transaction to its caller.
+func (s *SsoClient) AuthorizeBrowser(ctx context.Context, redis storage.Redis, redirect, browser string) (string, error) {
+	return s.authorizeBrowser(ctx, redis, redirect, browser, nil)
+}
+
+// AuthorizeInteractiveBrowser shows the credential form even when another account owns the provider session.
+func (s *SsoClient) AuthorizeInteractiveBrowser(ctx context.Context, redis storage.Redis, redirect, browser string) (string, error) {
+	return s.authorizeBrowser(ctx, redis, redirect, browser, []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("prompt", "login")})
+}
+
+// AuthorizeSilentBrowser reuses an existing provider session without requesting a login page.
+func (s *SsoClient) AuthorizeSilentBrowser(ctx context.Context, redis storage.Redis, redirect, browser string) (string, error) {
+	return s.authorizeBrowser(ctx, redis, redirect, browser, []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("prompt", "none")})
+}
+
+func (s *SsoClient) authorizeBrowser(ctx context.Context, redis storage.Redis, redirect, browser string, options []oauth2.AuthCodeOption) (string, error) {
 	s.RLock()
 	defer s.RUnlock()
-
-	state := uuid.New().String()
-	ctx := context.Background()
-
-	err := redis.Set(ctx, wrapStateKey(state), redirect, time.Duration(300*time.Second)).Err()
+	if !s.Enable || s.Provider == nil || redis == nil {
+		return "", errors.New("OIDC unavailable")
+	}
+	state := flowToken()
+	flow := loginFlow{Redirect: redirect, Browser: browser, Nonce: flowToken(), Verifier: flowToken()}
+	payload, err := json.Marshal(flow)
 	if err != nil {
 		return "", err
 	}
-
-	return s.Config.AuthCodeURL(state), nil
+	if err := redis.Set(ctx, wrapStateKey(state), payload, 5*time.Minute).Err(); err != nil {
+		return "", err
+	}
+	challenge := sha256.Sum256([]byte(flow.Verifier))
+	options = append(options, oidc.Nonce(flow.Nonce),
+		oauth2.SetAuthURLParam("code_challenge", base64.RawURLEncoding.EncodeToString(challenge[:])),
+		oauth2.SetAuthURLParam("code_challenge_method", "S256"))
+	return s.Config.AuthCodeURL(state, options...), nil
 }
 
-func fetchRedirect(redis storage.Redis, ctx context.Context, state string) (string, error) {
-	return redis.Get(ctx, wrapStateKey(state)).Result()
-}
-
-func deleteRedirect(redis storage.Redis, ctx context.Context, state string) error {
-	return redis.Del(ctx, wrapStateKey(state)).Err()
-}
-
-// Callback 用 code 兑换 accessToken 以及 用户信息,
 func (s *SsoClient) Callback(redis storage.Redis, ctx context.Context, code, state string) (*CallbackOutput, error) {
-	ret, err := s.exchangeUser(code)
-	if err != nil {
-		return nil, fmt.Errorf("sso_exchange_user fail. code:%s, error:%v", code, err)
-	}
+	return s.CallbackBrowser(ctx, redis, code, state, "")
+}
 
-	ret.Redirect, err = fetchRedirect(redis, ctx, state)
-	if err != nil {
-		logger.Errorf("get redirect err:%v code:%s state:%s", code, state, err)
+// CallbackBrowser validates and consumes state before contacting the provider.
+func (s *SsoClient) CallbackBrowser(ctx context.Context, redis storage.Redis, code, state, browser string) (*CallbackOutput, error) {
+	if code == "" {
+		return nil, errors.New("invalid OIDC transaction")
 	}
+	flow, err := takeBrowserFlow(ctx, redis, state, browser)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.exchangeUser(ctx, code, flow.Verifier, flow.Nonce)
+	if err != nil {
+		return nil, err
+	}
+	result.Redirect = flow.Redirect
+	return result, nil
+}
 
-	err = deleteRedirect(redis, ctx, state)
-	if err != nil {
-		logger.Errorf("delete redirect err:%v code:%s state:%s", code, state, err)
+// DiscardBrowser consumes a bound state when the provider returns an error.
+func (s *SsoClient) DiscardBrowser(ctx context.Context, redis storage.Redis, state, browser string) error {
+	_, err := takeBrowserFlow(ctx, redis, state, browser)
+	return err
+}
+
+func takeBrowserFlow(ctx context.Context, redis storage.Redis, state, browser string) (loginFlow, error) {
+	if len(state) != 43 || redis == nil {
+		return loginFlow{}, errors.New("invalid OIDC transaction")
 	}
-	return ret, nil
+	key := wrapStateKey(state)
+	prior, err := redis.Get(ctx, key).Result()
+	var flow loginFlow
+	if err != nil || json.Unmarshal([]byte(prior), &flow) != nil || flow.Nonce == "" || flow.Verifier == "" ||
+		subtle.ConstantTimeCompare([]byte(flow.Browser), []byte(browser)) != 1 {
+		return loginFlow{}, errors.New("invalid OIDC transaction")
+	}
+	consumed, err := redis.GetDel(ctx, key).Result()
+	if err != nil || consumed != prior {
+		return loginFlow{}, errors.New("invalid OIDC transaction")
+	}
+	return flow, nil
 }
 
 type CallbackOutput struct {
+	Issuer      string `json:"-"`
+	Subject     string `json:"-"`
 	Redirect    string `json:"redirect"`
 	Msg         string `json:"msg"`
 	AccessToken string `json:"accessToken"`
@@ -217,43 +335,47 @@ type CallbackOutput struct {
 	Email       string `yaml:"email"`
 }
 
-func (s *SsoClient) exchangeUser(code string) (*CallbackOutput, error) {
+func (s *SsoClient) exchangeUser(ctx context.Context, code, verifier, nonce string) (*CallbackOutput, error) {
 	s.RLock()
 	defer s.RUnlock()
 
-	oauth2Token, err := s.Config.Exchange(s.Ctx, code)
+	if !s.Enable || s.Provider == nil || s.Verifier == nil {
+		return nil, errors.New("OIDC unavailable")
+	}
+	if s.Ctx != nil {
+		if client, ok := s.Ctx.Value(oauth2.HTTPClient).(*http.Client); ok {
+			ctx = context.WithValue(ctx, oauth2.HTTPClient, client)
+		}
+	}
+	oauth2Token, err := s.Config.Exchange(ctx, code, oauth2.SetAuthURLParam("code_verifier", verifier))
 	if err != nil {
-		return nil, fmt.Errorf("failed to exchange token: %v", err)
+		return nil, errors.New("OIDC token exchange failed")
 	}
 
 	rawIDToken, ok := oauth2Token.Extra("id_token").(string)
 	if !ok {
-		rerr := fmt.Errorf("sso_exchange_user: no id_token field in oauth2 token %v", oauth2Token)
-		logger.Error(rerr)
-		return nil, rerr
+		return nil, errors.New("OIDC provider returned no ID token")
 	}
-
-	idToken, err := s.Verifier.Verify(s.Ctx, rawIDToken)
+	idToken, err := s.Verifier.Verify(ctx, rawIDToken)
 	if err != nil {
-		rerr := fmt.Errorf("sso_exchange_user: failed to verify id_token: %s, error:%v", rawIDToken, err)
-		logger.Error(rerr)
-		return nil, rerr
+		return nil, errors.New("OIDC ID token verification failed")
 	}
-
-	logger.Infof("sso_exchange_user: verify id_token success. token:%s", rawIDToken)
+	if idToken.Subject == "" || subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(nonce)) != 1 {
+		return nil, errors.New("OIDC subject or nonce verification failed")
+	}
 
 	data := map[string]interface{}{}
 	if err := idToken.Claims(&data); err != nil {
-		rerr := fmt.Errorf("sso_exchange_user: failed to parse id_token: %s, error:%+v", rawIDToken, err)
-		logger.Error(rerr)
-		return nil, rerr
+		return nil, errors.New("OIDC identity claims are invalid")
 	}
-
-	for k, v := range data {
-		logger.Debugf("sso_exchange_user: oidc info key:%s value:%v", k, v)
+	party := extractClaim(data, "azp")
+	if (len(idToken.Audience) > 1 || party != "") && party != s.Config.ClientID {
+		return nil, errors.New("OIDC authorized party mismatch")
 	}
 
 	output := &CallbackOutput{
+		Issuer:      idToken.Issuer,
+		Subject:     idToken.Subject,
 		AccessToken: oauth2Token.AccessToken,
 		IdToken:     rawIDToken,
 		Username:    extractClaim(data, s.Attributes.Username),
@@ -262,25 +384,19 @@ func (s *SsoClient) exchangeUser(code string) (*CallbackOutput, error) {
 		Email:       extractClaim(data, s.Attributes.Email),
 	}
 
-	userInfo, err := s.Provider.UserInfo(s.Ctx, oauth2.StaticTokenSource(oauth2Token))
-	if err != nil {
-		logger.Errorf("sso_exchange_user: failed to get userinfo: %v", err)
+	userInfo, err := s.Provider.UserInfo(ctx, oauth2.StaticTokenSource(oauth2Token))
+	if err != nil || userInfo == nil {
 		return output, nil
 	}
-
-	if userInfo == nil {
-		logger.Errorf("sso_exchange_user: userinfo is nil")
-		return output, nil
+	if userInfo.Subject != idToken.Subject {
+		return nil, errors.New("OIDC userinfo subject mismatch")
 	}
-
-	logger.Debugf("sso_exchange_user: userinfo subject:%s email:%s profile:%s", userInfo.Subject, userInfo.Email, userInfo.Profile)
 	if output.Email == "" {
 		output.Email = userInfo.Email
 	}
 
 	data = map[string]interface{}{}
-	userInfo.Claims(&data)
-	logger.Debugf("sso_exchange_user: userinfo claims:%+v", data)
+	_ = userInfo.Claims(&data)
 
 	if output.Nickname == "" {
 		output.Nickname = extractClaim(data, s.Attributes.Nickname)

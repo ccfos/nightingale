@@ -12,15 +12,16 @@ export interface Versions {
   version: string;
 }
 
-export default function Version() {
+export default function Version({ showUpdateNotice = true }: { showUpdateNotice?: boolean }) {
   const isPlus = useIsPlus();
   const { versions } = useContext(CommonStateContext);
+  const hasUpdateNotice = showUpdateNotice && versions.newVersion;
 
   if (!isPlus) {
     return (
       <Tooltip
         title={
-          versions.newVersion ? (
+          hasUpdateNotice ? (
             <Trans
               ns='headerVersion'
               i18nKey='newVersion'
@@ -32,10 +33,10 @@ export default function Version() {
           ) : undefined
         }
       >
-        <Badge dot={versions.newVersion}>
+        <Badge dot={hasUpdateNotice}>
           <span
             style={{
-              cursor: versions.newVersion ? 'pointer' : 'default',
+              cursor: hasUpdateNotice ? 'pointer' : 'default',
             }}
           >
             {versions?.version}

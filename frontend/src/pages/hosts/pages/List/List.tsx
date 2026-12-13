@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useContext } from 'react';
 import { useHistory, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Button, Input, Space, Select, Dropdown, Menu, Table, Divider, Tooltip, Modal, message } from 'antd';
+import { Button, Input, Space, Select, Dropdown, Menu, Table, Divider, Tooltip, Modal, message, Tag } from 'antd';
 import {
   ReloadOutlined,
   SearchOutlined,
@@ -132,6 +132,8 @@ interface Props {
   editable?: boolean;
   explorable?: boolean;
   gids?: string;
+  reporting?: 'abnormal';
+  onClearReporting?: () => void;
   /** 筛选条件由外层持有（与拓扑视图共用）。不传则组件自己管。 */
   filters?: Record<string, any>;
   setFilters?: (next: Record<string, any>) => void;
@@ -160,7 +162,20 @@ export default function List(props: Props) {
   const location = useLocation();
   const pagination = usePagination({ PAGESIZE_KEY: 'hosts-ng' });
 
-  const { allCollapseNode, editable = true, explorable = true, gids, selectedRows, setSelectedRows, refreshFlag, setRefreshFlag, setOperateType, aiTaskMode = false } = props;
+  const {
+    allCollapseNode,
+    editable = true,
+    explorable = true,
+    gids,
+    reporting,
+    onClearReporting,
+    selectedRows,
+    setSelectedRows,
+    refreshFlag,
+    setRefreshFlag,
+    setOperateType,
+    aiTaskMode = false,
+  } = props;
   const selectedIdents = _.map(selectedRows, 'ident');
   const [collectionOn, setCollectionOn] = useState(false);
   const [collectors, setCollectors] = useState<Collector[]>([]);
@@ -225,6 +240,7 @@ export default function List(props: Props) {
   const featchData = ({ current, pageSize }: { current: number; pageSize: number }): Promise<any> => {
     return getList({
       gids: gids === '-2' ? undefined : gids,
+      reporting,
       limit: pageSize,
       p: current,
       query: params.query,
@@ -253,7 +269,7 @@ export default function List(props: Props) {
       current: 1,
       pageSize: tableProps.pagination.pageSize,
     });
-  }, [gids, params.query, params.downtime, params.agent_versions, params.hosts, params.auth_level, collectionKind, collectorId]);
+  }, [gids, reporting, params.query, params.downtime, params.agent_versions, params.hosts, params.auth_level, collectionKind, collectorId]);
 
   useEffect(() => {
     if (refreshFlag) {
@@ -302,7 +318,9 @@ export default function List(props: Props) {
   };
 
   // 有搜索/筛选时的空结果不代表「该业务组没有机器」，此时不展示部署引导，避免误导用户去重复部署采集器
-  const hasActiveFilter = !!(collectionKind || collectorId || params.query || params.hosts || !_.isNil(params.downtime) || !_.isEmpty(params.agent_versions) || params.auth_level);
+  const hasActiveFilter = Boolean(
+    reporting || collectionKind || collectorId || params.query || params.hosts || !_.isNil(params.downtime) || !_.isEmpty(params.agent_versions) || params.auth_level,
+  );
 
   const groupObjsColumn: {
     dataIndex: string;
@@ -354,6 +372,11 @@ export default function List(props: Props) {
               }}
             />
             <HostFilters value={params} onChange={(next) => setParams((p) => ({ ...p, ...next }))} aiTaskMode={aiTaskMode} />
+            {reporting === 'abnormal' && (
+              <Tag color='orange' closable onClose={onClearReporting}>
+                {t('reporting_abnormal')}
+              </Tag>
+            )}
             {collectionOn && (
               <>
                 <Select

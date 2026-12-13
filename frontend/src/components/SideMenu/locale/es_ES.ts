@@ -12,6 +12,7 @@ const es_ES = {
   "menu": {
     cmdb: 'CMDB',
     rack_views: 'Rack views',
+    topology: 'Mapas de topología',
     "infrastructure": "Infraestructura",
     "business_group": "Grupo de negocio",
     "devices": "Lista de dispositivos",

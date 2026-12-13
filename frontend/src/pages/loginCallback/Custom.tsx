@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next';
 import { IS_PLUS } from '@/utils/constant';
 import { authCallbackCustom } from '@/services/login';
 import { AccessTokenKey } from '@/utils/constant';
+import { loginReturnPath } from '@/utils/loginNavigation';
 import { getSsoConfig } from '@/services/login';
 import { NAME_SPACE } from '@/pages/login/constants';
 
@@ -56,7 +57,7 @@ export default function Custom() {
                       if (res.dat && res.dat.access_token && res.dat.refresh_token) {
                         localStorage.setItem(AccessTokenKey, res.dat.access_token);
                         localStorage.setItem('refresh_token', res.dat.refresh_token);
-                        window.location.href = res.dat.redirect;
+                        window.location.href = loginReturnPath(res.dat.redirect);
                       } else {
                         console.log(res.dat);
                       }
@@ -97,7 +98,7 @@ export default function Custom() {
                   if (res.dat && res.dat.access_token && res.dat.refresh_token) {
                     localStorage.setItem(AccessTokenKey, res.dat.access_token);
                     localStorage.setItem('refresh_token', res.dat.refresh_token);
-                    window.location.href = res.dat.redirect;
+                    window.location.href = loginReturnPath(res.dat.redirect);
                   } else {
                     console.log(res.dat);
                   }

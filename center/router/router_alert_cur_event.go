@@ -193,8 +193,26 @@ func (rt *Router) alertCurEventsList(c *gin.Context) {
 
 	ruleId := ginx.QueryInt64(c, "rid", 0)
 
-	bgids, err := GetBusinessGroupIds(c, rt.Ctx, rt.Center.EventHistoryGroupView, myGroups)
-	ginx.Dangerous(err)
+	var bgids []int64
+	if managedWeb(c) || c.GetBool(lanReadonlyKey) {
+		var requested []int64
+		if id := ginx.QueryInt64(c, "bgid", 0); id != 0 {
+			requested = []int64{id}
+		}
+		if managedWeb(c) {
+			bgids = rt.managedWebGroups(c, "/alert-cur-events", requested)
+		} else {
+			bgids = rt.lanReadonlyGroups(c, "/alert-cur-events", requested)
+		}
+		if len(bgids) == 0 {
+			ginx.NewRender(c).Data(gin.H{"list": []*models.AlertCurEvent{}, "total": 0}, nil)
+			return
+		}
+	} else {
+		var err error
+		bgids, err = GetBusinessGroupIds(c, rt.Ctx, rt.Center.EventHistoryGroupView, myGroups)
+		ginx.Dangerous(err)
+	}
 
 	total, err := models.AlertCurEventTotal(rt.Ctx, prods, bgids, stime, etime, severity, dsIds,
 		cates, ruleId, query, eventIds)
@@ -248,6 +266,17 @@ func (rt *Router) checkCurEventBusiGroupRWPermission(c *gin.Context, ids []int64
 func (rt *Router) alertCurEventGet(c *gin.Context) {
 	eid := ginx.UrlParamInt64(c, "eid")
 	event, err := GetCurEventDetail(rt.Ctx, eid)
+
+	if managedWeb(c) {
+		rt.auth()(c)
+		rt.user()(c)
+		rt.perm("/alert-cur-events")(c)
+		if event != nil {
+			rt.bgroCheck(c, event.GroupId)
+		}
+		ginx.NewRender(c).Data(event, err)
+		return
+	}
 
 	hasPermission := HasPermission(rt.Ctx, c, "event", fmt.Sprintf("%d", eid), rt.Center.AnonymousAccess.AlertDetail)
 	if !hasPermission {

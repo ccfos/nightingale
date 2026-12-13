@@ -1,8 +1,8 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
 
 import { NAME_SPACE } from '@/pages/login/constants';
+import { loginEntryPath } from '@/utils/loginNavigation';
 
 interface Props {
   err: React.ReactNode;
@@ -17,7 +17,7 @@ export default function CallbackFailed(props: Props) {
         <h1>{t('callback.failed')}</h1>
         <div className='text-sm'>{props.err}</div>
         <div>
-          <Link to='/login'>{t('callback.back')}</Link>
+          <a href={loginEntryPath}>{t('callback.back')}</a>
         </div>
       </div>
     </div>

@@ -305,7 +305,7 @@ func resolveSiteUrl(ctx *ctx.Context) string {
 // NeedMessageTemplate 表示该媒介类型是否依赖消息模板。
 // flashduty / pagerduty 从 event 字段直接构造 payload，不走模板。
 func NeedMessageTemplate(requestType string) bool {
-	return requestType != "flashduty" && requestType != "pagerduty"
+	return requestType != "flashduty" && requestType != "pagerduty" && requestType != models.RequestTypePlatform20
 }
 
 func SendNotifyChannelMessage(ctx *ctx.Context, userCache *memsto.UserCacheType, userGroup *memsto.UserGroupCacheType, notifyConfig models.NotifyConfig, events []*models.AlertCurEvent) (string, error) {

@@ -2344,3 +2344,67 @@ CREATE TABLE IF NOT EXISTS ops_access_audit (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ops_access_audit_group_id ON ops_access_audit (group_id);
+
+-- Private topology diagrams and immutable file versions.
+CREATE TABLE IF NOT EXISTS topology_diagram (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title VARCHAR(255) NOT NULL,
+  site VARCHAR(100) NOT NULL,
+  category VARCHAR(32) NOT NULL,
+  description TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  latest_sequence INTEGER NOT NULL,
+  latest_version_id INTEGER NOT NULL,
+  current_sequence INTEGER NOT NULL,
+  current_version_id INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by VARCHAR(255) NOT NULL,
+  deleted INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS topology_version (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  diagram_id INTEGER NOT NULL,
+  sequence INTEGER NOT NULL,
+  source_key VARCHAR(36) NOT NULL,
+  source_name VARCHAR(255) NOT NULL,
+  source_mime VARCHAR(80) NOT NULL,
+  source_size INTEGER NOT NULL,
+  source_sha256 VARCHAR(64) NOT NULL,
+  preview_key VARCHAR(36) NOT NULL,
+  preview_name VARCHAR(255) NOT NULL,
+  preview_mime VARCHAR(80) NOT NULL,
+  preview_size INTEGER NOT NULL,
+  preview_sha256 VARCHAR(64) NOT NULL,
+  status VARCHAR(24) NOT NULL,
+  claim_token VARCHAR(36) NOT NULL,
+  claim_until INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  created_by VARCHAR(255) NOT NULL,
+  preview_by VARCHAR(255) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_topology_diagram_listing ON topology_diagram (deleted, updated_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_topology_diagram_sequence ON topology_version (diagram_id, sequence);
+CREATE INDEX IF NOT EXISTS idx_topology_conversion ON topology_version (status, claim_until);
+
+
+-- V1.7 managed site access.
+CREATE TABLE IF NOT EXISTS site_access_projection (
+  site_id TEXT PRIMARY KEY, version INTEGER NOT NULL, payload TEXT NOT NULL, confirmed_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS site_access_user (
+  person_id TEXT PRIMARY KEY, issuer TEXT NOT NULL, subject TEXT NOT NULL,
+  local_id INTEGER NOT NULL, group_id INTEGER NOT NULL DEFAULT 0, generated NUMERIC NOT NULL DEFAULT false
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_site_access_user_local ON site_access_user(local_id);
+CREATE TABLE IF NOT EXISTS site_access_audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, person_id TEXT NOT NULL, site_id TEXT NOT NULL,
+  target_id INTEGER NOT NULL, request_id TEXT NOT NULL, "before" TEXT NOT NULL,
+  "after" TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS site_access_event (
+  "key" VARCHAR(64) PRIMARY KEY, alert_id INTEGER NOT NULL, rule_id INTEGER NOT NULL,
+  people TEXT NOT NULL, expires_at INTEGER NOT NULL, next_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_site_access_event_expiry ON site_access_event(expires_at);
+CREATE INDEX IF NOT EXISTS idx_site_access_event_next ON site_access_event(next_at);

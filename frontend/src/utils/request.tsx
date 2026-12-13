@@ -1,3 +1,4 @@
+import { managedSiteSession, managedSiteSessionEnded } from '@/utils/managedSite';
 /** Request 网络请求工具 更详细的 api 文档: https://github.com/umijs/umi-request */
 import React, { useState } from 'react';
 import Request, { ResponseError, extend } from 'umi-request';
@@ -6,7 +7,7 @@ import _ from 'lodash';
 import { UpdateAccessToken } from '@/services/login';
 import { N9E_PATHNAME, AccessTokenKey } from '@/utils/constant';
 import i18next from 'i18next';
-import { basePrefix } from '@/App';
+import { basePrefix } from '@/utils/basePrefix';
 import ErrorWithDetail from '@/components/ErrorWithDetail';
 import { normalizeError } from '@/utils/appError';
 import { reportPageError } from '@/utils/pageError';
@@ -111,6 +112,10 @@ let isRedirectingToLogin = false;
 const redirectToLogin = () => {
   if (isRedirectingToLogin) return;
   isRedirectingToLogin = true;
+  if (managedSiteSession) {
+    location.href = managedSiteSessionEnded;
+    return;
+  }
 
   localStorage.removeItem(AccessTokenKey);
   localStorage.removeItem('refresh_token');
@@ -149,7 +154,7 @@ request.interceptors.request.use((url, options) => {
   let headers = {
     ...options.headers,
   };
-  headers['Authorization'] = `Bearer ${localStorage.getItem(AccessTokenKey) || ''}`;
+  if (!managedSiteSession) headers['Authorization'] = `Bearer ${localStorage.getItem(AccessTokenKey) || ''}`;
   headers['X-Language'] = i18next.language;
   // 仪表盘分享页：把链接上的 __token 透传给所有 API 请求。后端据此匿名放行
   // board 详情与数据查询接口，并把可查数据源收敛到板内引用集合；仪表盘渲染
@@ -239,7 +244,7 @@ request.interceptors.response.use(
           }
         });
     } else if (status === 401 && !_.includes(response.url, '/api/n9e-plus/proxy') && !_.includes(response.url, '/api/n9e/proxy')) {
-      if (response.url.indexOf('/api/n9e/auth/refresh') > 0) {
+      if (managedSiteSession || response.url.indexOf('/api/n9e/auth/refresh') > 0) {
         redirectToLogin();
       } else {
         localStorage.getItem('refresh_token')

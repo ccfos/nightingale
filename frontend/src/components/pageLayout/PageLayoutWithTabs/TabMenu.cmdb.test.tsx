@@ -14,7 +14,7 @@ jest.mock('@/App', () => ({ CommonStateContext: require('react').createContext({
 
 test('infrastructure pages are direct sidebar links with no remembered device tabs', () => {
   const group = getMenuList().find((item) => item.key === 'infrastructure')!;
-  expect(group.children.map((item) => item.key)).toEqual(['/targets', '/targets/cmdb', '/targets/racks']);
+  expect(group.children.map((item) => item.key)).toEqual(['/targets', '/targets/cmdb', '/targets/racks', '/targets/topology']);
   localStorage.setItem(getStorageKey('devices'), '/targets/racks');
   for (const item of group.children) {
     expect(item.type).not.toBe('tabs');

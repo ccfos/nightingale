@@ -7,6 +7,7 @@ const zh_HK = {
   count: '機器總數',
   alive_count: '有心跳',
   dead_count: '無心跳',
+  reporting_abnormal: '上報異常',
   memory_usage: '記憶體使用率分佈（機器數）',
   cpu_usage: 'CPU 使用率分佈（機器數）',
   memory_usage_tip:

@@ -1,10 +1,12 @@
 package router
 
 import (
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -13,12 +15,12 @@ import (
 	"github.com/ccfos/nightingale/v6/pkg/cas"
 	"github.com/ccfos/nightingale/v6/pkg/dingtalk"
 	"github.com/ccfos/nightingale/v6/pkg/feishu"
+	"github.com/ccfos/nightingale/v6/pkg/ginx"
 	"github.com/ccfos/nightingale/v6/pkg/ldapx"
 	"github.com/ccfos/nightingale/v6/pkg/logx"
 	"github.com/ccfos/nightingale/v6/pkg/oauth2x"
 	"github.com/ccfos/nightingale/v6/pkg/oidcx"
 	"github.com/ccfos/nightingale/v6/pkg/secu"
-	"github.com/ccfos/nightingale/v6/pkg/ginx"
 
 	"github.com/dgrijalva/jwt-go"
 	"github.com/gin-gonic/gin"
@@ -90,6 +92,11 @@ func (rt *Router) loginPost(c *gin.Context) {
 
 	if user.IsDisabled() {
 		ginx.NewRender(c).Message(models.ErrUserDisabled)
+		return
+	}
+
+	if !rt.unmanagedSiteUser(c, user.Id) {
+		ginx.NewRender(c).Message("site identity login required")
 		return
 	}
 
@@ -221,6 +228,17 @@ func (rt *Router) refreshPost(c *gin.Context) {
 			return
 		}
 
+		managedLAN, _ := claims[managedLANClaim].(bool)
+		version, err := lanSessionVersion(claims)
+		if err != nil {
+			ginx.NewRender(c, http.StatusUnauthorized).Message("invalid site session version")
+			return
+		}
+		if allowed, _ := rt.siteLANAccess(c, u.Id, managedLAN, version, false); !allowed {
+			ginx.NewRender(c, http.StatusUnauthorized).Message("site access is no longer available")
+			return
+		}
+
 		// Delete the previous Refresh Token
 		err = rt.deleteAuth(c.Request.Context(), refreshUuid)
 		if err != nil {
@@ -232,7 +250,7 @@ func (rt *Router) refreshPost(c *gin.Context) {
 		rt.deleteAuth(c.Request.Context(), strings.Split(refreshUuid, "++")[0])
 
 		// Create new pairs of refresh and access tokens
-		ts, err := rt.createTokens(rt.HTTP.JWTAuth.SigningKey, userIdentity)
+		ts, err := rt.createSessionTokens(rt.HTTP.JWTAuth.SigningKey, userIdentity, managedLAN, version)
 		ginx.Dangerous(err)
 		ginx.Dangerous(rt.createAuth(c.Request.Context(), userIdentity, ts))
 
@@ -255,7 +273,7 @@ func (rt *Router) refreshPost(c *gin.Context) {
 }
 
 func (rt *Router) loginRedirect(c *gin.Context) {
-	redirect := ginx.QueryStr(c, "redirect", "/")
+	redirect := localLoginRedirect(c.Query("redirect"))
 
 	v, exists := c.Get("userid")
 	if exists {
@@ -277,10 +295,46 @@ func (rt *Router) loginRedirect(c *gin.Context) {
 		return
 	}
 
-	redirect, err := rt.Sso.OIDC.Authorize(rt.Redis, redirect)
+	var destination string
+	var err error
+	if login, managed := rt.managedOIDCLogin(); managed {
+		loginEntryHeaders(c)
+		destination, err = rt.managedAuthorizationURL(c, login, redirect, false)
+	} else {
+		destination, err = rt.browserAuthorizationURL(c, redirect, false)
+	}
 	ginx.Dangerous(err)
+	ginx.NewRender(c).Data(destination, err)
+}
 
-	ginx.NewRender(c).Data(redirect, err)
+func localLoginRedirect(redirect string) string {
+	if parsed, err := url.ParseRequestURI(redirect); err != nil || parsed.IsAbs() ||
+		!strings.HasPrefix(redirect, "/") || strings.HasPrefix(redirect, "//") || strings.Contains(redirect, "\\") {
+		return "/"
+	}
+	return redirect
+}
+
+func (rt *Router) browserAuthorizationURL(c *gin.Context, redirect string, interactive bool) (string, error) {
+	browser, _ := c.Cookie("n9e_oidc_browser")
+	if len(browser) != 43 {
+		var raw [32]byte
+		_, _ = rand.Read(raw[:])
+		browser = base64.RawURLEncoding.EncodeToString(raw[:])
+	}
+	var destination string
+	var err error
+	if interactive {
+		destination, err = rt.Sso.OIDC.AuthorizeInteractiveBrowser(c.Request.Context(), rt.Redis, redirect, browser)
+	} else {
+		destination, err = rt.Sso.OIDC.AuthorizeBrowser(c.Request.Context(), rt.Redis, redirect, browser)
+	}
+	if err != nil {
+		return "", err
+	}
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie("n9e_oidc_browser", browser, 600, "/", "", strings.HasPrefix(rt.Sso.OIDC.CallbackAddr, "https://"), true)
+	return destination, nil
 }
 
 type CallbackOutput struct {
@@ -295,38 +349,57 @@ func (rt *Router) loginCallback(c *gin.Context) {
 	code := ginx.QueryStr(c, "code", "")
 	state := ginx.QueryStr(c, "state", "")
 
-	ret, err := rt.Sso.OIDC.Callback(rt.Redis, rctx, code, state)
+	browser, _ := c.Cookie("n9e_oidc_browser")
+	if len(browser) != 43 {
+		ginx.NewRender(c).Data(CallbackOutput{}, errors.New("invalid OIDC browser state"))
+		return
+	}
+	ret, err := rt.Sso.OIDC.CallbackBrowser(rctx, rt.Redis, code, state, browser)
 	if err != nil {
-		logx.Errorf(rctx, "sso_callback fail. code:%s, state:%s, get ret: %+v. error: %v", code, state, ret, err)
+		logx.Warningf(rctx, "OIDC callback rejected: %v", err)
 		ginx.NewRender(c).Data(CallbackOutput{}, err)
 		return
 	}
 
-	user, err := models.UserGet(rt.Ctx, "username=?", ret.Username)
-	ginx.Dangerous(err)
-
-	if user != nil {
-		if rt.Sso.OIDC.CoverAttributes {
-			updatedFields := user.UpdateSsoFields("oidc", ret.Nickname, ret.Phone, ret.Email)
-			ginx.Dangerous(user.Update(rt.Ctx, "update_at", updatedFields...))
+	var user *models.User
+	var sessionVersion uint64
+	if rt.Center.SiteAccess.Enable {
+		if rt.SiteAccess == nil {
+			ginx.NewRender(c).Data(CallbackOutput{}, errors.New("site identity service unavailable"))
+			return
+		}
+		user, sessionVersion, err = rt.SiteAccess.LocalEmployee(rctx, ret.Issuer, ret.Subject)
+		if err != nil {
+			ginx.NewRender(c).Data(CallbackOutput{}, errors.New("site access not approved"))
+			return
 		}
 	} else {
-		user = new(models.User)
-		user.FullSsoFields("oidc", ret.Username, ret.Nickname, ret.Phone, ret.Email, rt.Sso.OIDC.DefaultRoles)
-		// create user from oidc
-		ginx.Dangerous(user.Add(rt.Ctx))
+		user, err = models.UserGet(rt.Ctx, "username=?", ret.Username)
+		ginx.Dangerous(err)
 
-		joinedTeams := make([]int64, 0, len(rt.Sso.OIDC.DefaultTeams))
-		for _, gid := range rt.Sso.OIDC.DefaultTeams {
-			if err := models.UserGroupMemberAdd(rt.Ctx, gid, user.Id); err != nil {
-				logx.Errorf(rctx, "user:%v UserGroupMemberAdd: %s", user, err)
-				continue
+		if user != nil {
+			if rt.Sso.OIDC.CoverAttributes {
+				updatedFields := user.UpdateSsoFields("oidc", ret.Nickname, ret.Phone, ret.Email)
+				ginx.Dangerous(user.Update(rt.Ctx, "update_at", updatedFields...))
 			}
-			joinedTeams = append(joinedTeams, gid)
-		}
+		} else {
+			user = new(models.User)
+			user.FullSsoFields("oidc", ret.Username, ret.Nickname, ret.Phone, ret.Email, rt.Sso.OIDC.DefaultRoles)
+			// create user from oidc
+			ginx.Dangerous(user.Add(rt.Ctx))
 
-		if err := models.UserGroupTouch(rt.Ctx, joinedTeams...); err != nil {
-			logx.Errorf(rctx, "user:%v UserGroupTouch: %s", user, err)
+			joinedTeams := make([]int64, 0, len(rt.Sso.OIDC.DefaultTeams))
+			for _, gid := range rt.Sso.OIDC.DefaultTeams {
+				if err := models.UserGroupMemberAdd(rt.Ctx, gid, user.Id); err != nil {
+					logx.Errorf(rctx, "user:%v UserGroupMemberAdd: %s", user, err)
+					continue
+				}
+				joinedTeams = append(joinedTeams, gid)
+			}
+
+			if err := models.UserGroupTouch(rt.Ctx, joinedTeams...); err != nil {
+				logx.Errorf(rctx, "user:%v UserGroupTouch: %s", user, err)
+			}
 		}
 	}
 
@@ -338,7 +411,7 @@ func (rt *Router) loginCallback(c *gin.Context) {
 
 	// set user login state
 	userIdentity := fmt.Sprintf("%d-%s", user.Id, user.Username)
-	ts, err := rt.createTokens(rt.HTTP.JWTAuth.SigningKey, userIdentity)
+	ts, err := rt.createSessionTokens(rt.HTTP.JWTAuth.SigningKey, userIdentity, rt.Center.SiteAccess.Enable, sessionVersion)
 	ginx.Dangerous(err)
 	ginx.Dangerous(rt.createAuth(rctx, userIdentity, ts))
 
@@ -349,9 +422,10 @@ func (rt *Router) loginCallback(c *gin.Context) {
 		}
 	}
 
-	redirect := "/"
-	if ret.Redirect != "/login" {
-		redirect = ret.Redirect
+	rt.clearLANAdminReturn(c)
+	redirect := localLoginRedirect(ret.Redirect)
+	if target, err := url.ParseRequestURI(redirect); err == nil && strings.TrimSuffix(target.Path, "/") == "/login" {
+		redirect = "/"
 	}
 
 	ginx.NewRender(c).Data(CallbackOutput{

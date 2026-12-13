@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ccfos/nightingale/v6/pkg/ginx"
 	"github.com/ccfos/nightingale/v6/pkg/logx"
 	"github.com/ccfos/nightingale/v6/pkg/poster"
 	pkgprom "github.com/ccfos/nightingale/v6/pkg/prom"
 	"github.com/ccfos/nightingale/v6/prom"
-	"github.com/ccfos/nightingale/v6/pkg/ginx"
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/common/model"
 	"github.com/toolkits/pkg/logger"
@@ -114,6 +114,20 @@ func PromBatchQueryInstant(ctx context.Context, pc *prom.PromClientMap, f BatchI
 }
 
 func (rt *Router) dsProxy(c *gin.Context) {
+	if managedWeb(c) {
+		// The form's autocomplete asks for metadata, while metric queries
+		// have their own permissions. Never send an unscoped query upstream.
+		switch c.Param("url") {
+		case "/api/v1/metadata":
+			c.JSON(http.StatusOK, gin.H{"status": "success", "data": gin.H{}})
+		case "/api/v1/label/__name__/values":
+			c.JSON(http.StatusOK, gin.H{"status": "success", "data": []string{}})
+		default:
+			c.Status(http.StatusForbidden)
+		}
+		return
+	}
+
 	dsId := ginx.UrlParamInt64(c, "id")
 
 	if _, ok := boardTokenBid(c); ok {

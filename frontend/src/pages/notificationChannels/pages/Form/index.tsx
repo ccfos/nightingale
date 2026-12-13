@@ -25,6 +25,7 @@ import WecomApp from './WecomApp';
 import FeishuApp from './FeishuApp';
 import Jira from './Jira';
 import ExternalPush from './ExternalPush';
+import Platform20 from './Platform20';
 import Discord from './Discord';
 import SlackWebhook from './SlackWebhook';
 import MattermostWebhook from './MattermostWebhook';
@@ -173,6 +174,7 @@ export default function FormCpt(props: Props) {
                   <MattermostWebhook />
                   <JSMAlert />
                   <ExternalPush />
+                  <Platform20 />
                 </div>
               </div>
               <div className='border-t border-fc-200 px-4 py-3'>

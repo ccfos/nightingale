@@ -33,6 +33,7 @@ const en_US = {
   count: 'Total hosts',
   alive_count: 'Alive',
   dead_count: 'Dead',
+  reporting_abnormal: 'Reporting abnormal',
   memory_usage: 'Memory usage distribution (hosts)',
   cpu_usage: 'CPU usage distribution (hosts)',
   memory_usage_tip: 'Show the number of hosts in different memory usage ranges',

@@ -1,0 +1,316 @@
+.topology-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+  min-width: 0;
+
+  .ant-table-wrapper {
+    overflow-x: auto;
+  }
+}
+
+.page-wrapper:has(> .topology-detail) .n9e-page-header-content {
+  > .flex-1 {
+    min-width: 0;
+  }
+
+  .page-header-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .page-header-right-area {
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: 75%;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  .page-header-action-group {
+    flex: none;
+    white-space: nowrap;
+  }
+}
+
+.page-wrapper > .topology-detail.topology-content {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+
+// Let the detail page scroll when its contents need more space than the viewport offers.
+.topology-detail > * {
+  flex-shrink: 0;
+}
+
+.topology-detail-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  min-width: 0;
+}
+
+.topology-detail-info {
+  flex: 1 1 460px;
+  min-width: 0;
+}
+
+.topology-detail-summary .ant-descriptions-item {
+  padding-bottom: 4px;
+}
+
+.topology-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.topology-detail > .topology-preview-anchor {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-width: 0;
+  scroll-margin-top: 12px;
+}
+
+.topology-preview {
+  --topology-canvas-bg: var(--fc-fill-3, #eef0f5);
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--fc-border-color, #e2e5ed);
+  border-radius: 12px;
+  background: var(--fc-fill-1, #fff);
+  overflow: hidden;
+
+  &:fullscreen,
+  &.topology-preview-expanded {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+
+    .archive-pdf-stage,
+    .topology-image-viewport,
+    .topology-preview-placeholder {
+      flex: 1;
+      height: auto;
+      min-height: 0;
+    }
+  }
+
+  &.topology-preview-expanded {
+    position: fixed;
+    inset: 0;
+    z-index: 1050;
+  }
+}
+
+.topology-preview-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  min-width: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--fc-border-color, #e2e5ed);
+  color: var(--fc-text-1, #252838);
+}
+
+.topology-preview-label,
+.topology-preview-actions,
+.topology-preview-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.topology-preview-label {
+  gap: 7px;
+  white-space: nowrap;
+  .ant-tag {
+    margin-inline: 0;
+  }
+}
+
+.topology-preview-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.topology-preview-actions {
+  margin-left: auto;
+  flex: none;
+}
+
+.topology-preview-group {
+  max-width: 100%;
+  flex-wrap: wrap;
+  padding: 2px 4px;
+  border-radius: 7px;
+  background: var(--fc-fill-2, #f5f6f9);
+
+  .ant-input-number {
+    width: 38px;
+  }
+
+  .ant-input-number-input {
+    padding: 0 4px;
+    text-align: center;
+  }
+}
+
+.topology-zoom,
+.topology-page-count {
+  text-align: center;
+  color: var(--fc-text-2, #55596b);
+  font-variant-numeric: tabular-nums;
+}
+
+.topology-zoom {
+  min-width: 34px;
+}
+
+.topology-preview-search {
+  display: flex;
+  justify-content: flex-end;
+  padding: 6px 12px;
+  .ant-input-search {
+    width: min(100%, 280px);
+  }
+}
+
+.topology-pdf-reader,
+.topology-image {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.topology-pdf-reader .archive-pdf-stage,
+.topology-image-viewport,
+.topology-preview-placeholder {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 240px;
+  background: var(--topology-canvas-bg);
+}
+
+.topology-preview-placeholder {
+  display: grid;
+  place-items: center;
+}
+
+.topology-pdf-reader {
+  --topology-thumbnail-width: 90px;
+
+  .archive-pdf-container {
+    left: 0;
+    scrollbar-width: thin;
+  }
+
+  .archive-pdf-thumbnails {
+    display: flex;
+    width: var(--topology-thumbnail-width);
+    padding: 8px 4px;
+    background: var(--fc-fill-2, #f5f6f9);
+    border-color: var(--fc-border-color, #e2e5ed);
+    scrollbar-width: thin;
+
+    .archive-thumbnail {
+      padding: 4px;
+      border-radius: 6px;
+
+      canvas {
+        max-width: 100%;
+        height: auto;
+      }
+    }
+  }
+
+  .topology-rail-open .archive-pdf-container {
+    left: var(--topology-thumbnail-width);
+  }
+
+  .pdfViewer.removePageBorders {
+    .page {
+      margin: 0 auto 6px;
+      box-shadow: 0 1px 5px rgb(25 34 59 / 14%);
+    }
+
+    &.topology-single-page {
+      display: flex;
+      flex-direction: column;
+      min-height: 100%;
+
+      .page {
+        flex: none;
+        margin-block: auto;
+      }
+    }
+  }
+}
+
+.topology-image-viewport {
+  // Keep image zoom from contributing to the height of the viewport itself.
+  contain: size;
+  overflow: auto;
+  scrollbar-width: thin;
+  cursor: grab;
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
+.topology-image-canvas {
+  display: grid;
+  place-items: center;
+  min-height: 100%;
+  min-width: 100%;
+  width: max-content;
+  padding: 16px;
+  box-sizing: border-box;
+
+  img {
+    display: block;
+    height: auto;
+    user-select: none;
+    box-shadow: 0 1px 5px rgb(25 34 59 / 14%);
+  }
+}
+
+@media (max-width: 760px) {
+  .topology-detail {
+    padding: 10px;
+  }
+
+  .topology-preview-toolbar {
+    padding: 6px 8px;
+  }
+
+  .topology-preview-controls {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .topology-pdf-reader {
+    --topology-thumbnail-width: 72px;
+  }
+}

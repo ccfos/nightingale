@@ -76,7 +76,7 @@ export default function TestModal(props: Props) {
   const isJSMAlert = requestType === 'jsm_alert';
   const isChatWebhook = requestType === 'slackwebhook' || requestType === 'mattermostwebhook';
   // 支持「同时测试恢复」的媒介：恢复时有独立动作（Jira 关单、JSM 关告警）
-  const supportsRecoveryTest = isJira || isJSMAlert;
+  const supportsRecoveryTest = isJira || isJSMAlert || requestType === 'platform20';
 
   const starterTexts: StarterTexts = {
     ruleName: tt('starter.rule_name'),

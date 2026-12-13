@@ -14,12 +14,11 @@
  * limitations under the License.
  *
  */
-import React, { useState, useEffect, useRef, useContext } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Form, Input, Button, message, Space, Dropdown, Menu, Spin } from 'antd';
 import { useLocation } from 'react-router-dom';
-import { PictureOutlined, UserOutlined, LockOutlined } from '@ant-design/icons';
+import { Cpu, Database, Server } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import _ from 'lodash';
 
 import {
   ifShowCaptcha,
@@ -35,9 +34,9 @@ import {
   getRSAConfig,
 } from '@/services/login';
 import { RsaEncry } from '@/utils/rsa';
-import { CommonStateContext } from '@/App';
 import { AccessTokenKey } from '@/utils/constant';
 import { BRAND_ASSETS, PRODUCT_NAME } from '@/utils/branding';
+import { loginEntryPath, loginReturnPath } from '@/utils/loginNavigation';
 
 // @ts-ignore
 import useSsoWay from 'plus:/parcels/SSOConfigs/useSsoWay';
@@ -45,6 +44,21 @@ import useSsoWay from 'plus:/parcels/SSOConfigs/useSsoWay';
 import { NAME_SPACE } from './constants';
 import './locale';
 import './login.less';
+import backgroundURL from './operations-background.webp';
+
+const OPERATIONS = [
+  { label: 'infrastructure', Icon: Server, active: true },
+  { label: 'compute', Icon: Cpu, active: false },
+  { label: 'database', Icon: Database, active: false },
+] as const;
+
+const ALTERNATE_PROVIDERS = [
+  ['cas', 'cas'],
+  ['oauth', 'oauth'],
+  ['custom', 'custom'],
+  ['dingTalk', 'dingtalk'],
+  ['feishu', 'feishu'],
+] as const;
 
 const i18nMap = {
   zh_CN: '简体',
@@ -79,37 +93,37 @@ const SSO_REDIRECT_GETTERS: Record<string, (redirect: string) => Promise<any>> =
   feishu: getRedirectURLFeishu,
 };
 
-export default function Login() {
+export default function Login({ siteLogo }: { siteLogo?: string }) {
   const { t, i18n } = useTranslation(NAME_SPACE);
   const [form] = Form.useForm();
   const location = useLocation();
-  const { siteInfo } = useContext(CommonStateContext);
-  const redirect = (location.search && new URLSearchParams(location.search).get('redirect')) || '';
   const searchParams = new URLSearchParams(location.search);
+  const redirect = loginReturnPath(searchParams.get('redirect'));
   // 带 ?admin 表示要用本地账号登录，此时不自动跳转，与 Plus 侧全局自动跳转的约定保持一致
-  const ssoWay = searchParams.has('admin') ? '' : (searchParams.get('sso') || '').toLowerCase();
+  const localMode = searchParams.has('admin');
+  const ssoWay = localMode ? '' : (searchParams.get('sso') || '').toLowerCase();
   const [ssoRedirecting, setSsoRedirecting] = useState(!!SSO_REDIRECT_GETTERS[ssoWay]);
-  const [displayName, setDis] = useState<DisplayName>({
-    oidc: 'OIDC',
-    cas: 'CAS',
-    oauth: 'OAuth',
-    custom: 'Custom',
-    dingTalk: 'dingTalk',
-    feishu: 'Feishu',
-  });
+  const [loadingConfig, setLoadingConfig] = useState(true);
+  const [connecting, setConnecting] = useState(false);
+  const [displayName, setDis] = useState<DisplayName>({ oidc: '', cas: '', oauth: '' });
+  const [submitting, setSubmitting] = useState(false);
+  const [localError, setLocalError] = useState<'credentials' | 'failed' | null>(null);
+  const [showServiceNotice, setShowServiceNotice] = useState(false);
   const [showcaptcha, setShowcaptcha] = useState(false);
+  const [artworkReady, setArtworkReady] = useState(false);
+  const [markReady, setMarkReady] = useState(false);
   const [curLanguage, setCurLanguage] = useState(i18nMap[i18n.language] || i18nMap.zh_CN);
   const verifyimgRef = useRef<HTMLImageElement>(null);
   const captchaidRef = useRef<string>();
   const refreshCaptcha = () => {
-    getCaptcha().then((res) => {
-      if (res.dat && verifyimgRef.current) {
-        verifyimgRef.current.src = res.dat.imgdata;
-        captchaidRef.current = res.dat.captchaid;
-      } else {
-        message.warning(t('get_captcha_failed'));
-      }
-    });
+    getCaptcha()
+      .then(({ dat }) => {
+        if (verifyimgRef.current && dat) {
+          verifyimgRef.current.src = dat.imgdata;
+          captchaidRef.current = dat.captchaid;
+        }
+      })
+      .catch(() => message.warning(t('get_captcha_failed')));
   };
   useSsoWay(redirect);
 
@@ -136,273 +150,245 @@ export default function Login() {
   }, []);
 
   useEffect(() => {
-    // 自动跳转期间登录表单未挂载，verifyimgRef 为空，此时拉验证码会误报「获取验证码失败」，
-    // 且跳转失败复位后验证码图没有 src。等 ssoRedirecting 复位、表单挂载后再拉
     if (ssoRedirecting) return;
-    getSsoConfig().then((res) => {
-      if (res.dat) {
-        setDis({
-          oidc: res.dat.oidcDisplayName,
-          cas: res.dat.casDisplayName,
-          oauth: res.dat.oauthDisplayName,
-          custom: res.dat.customDisplayName,
-          dingTalk: res.dat.dingTalkDisplayName,
-          feishu: res.dat.feishuDisplayName,
-        });
-      }
-    });
-
-    ifShowCaptcha().then((res) => {
-      setShowcaptcha(res?.dat?.show);
-      if (res?.dat?.show) {
-        getCaptcha().then((res) => {
-          if (res.dat && verifyimgRef.current) {
-            verifyimgRef.current.src = res.dat.imgdata;
-            captchaidRef.current = res.dat.captchaid;
-          } else {
-            message.warning(t('get_captcha_failed'));
-          }
-        });
-      }
-    });
-  }, [ssoRedirecting]);
-
-  const handleSubmit = () => {
-    form.validateFields().then(() => {
-      login();
-    });
-  };
-
-  const login = async () => {
-    let { username, password, verifyvalue } = form.getFieldsValue();
-    const rsaConf = await getRSAConfig();
-    const {
-      dat: { OpenRSA, RSAPublicKey },
-    } = rsaConf;
-    const authPassWord = OpenRSA ? RsaEncry(password, RSAPublicKey) : password;
-    authLogin(username, authPassWord, captchaidRef.current!, verifyvalue)
-      .then((res) => {
-        const { dat, err } = res;
-        const { access_token, refresh_token } = dat;
-        localStorage.setItem(AccessTokenKey, access_token);
-        localStorage.setItem('refresh_token', refresh_token);
-        if (!err) {
-          window.location.href = redirect || '/';
+    getSsoConfig()
+      .then(({ dat }) => {
+        if (dat) {
+          setDis({
+            oidc: dat.oidcDisplayName,
+            cas: dat.casDisplayName,
+            oauth: dat.oauthDisplayName,
+            custom: dat.customDisplayName,
+            dingTalk: dat.dingTalkDisplayName,
+            feishu: dat.feishuDisplayName,
+          });
         }
       })
       .catch(() => {
-        if (showcaptcha) {
-          refreshCaptcha();
-        }
+        // The local login remains available when the provider configuration cannot be read.
+      })
+      .finally(() => setLoadingConfig(false));
+  }, [ssoRedirecting]);
+
+  const showOIDC = Boolean(displayName.oidc) && !localMode;
+  const showLocalForm = (localMode || !loadingConfig) && !showOIDC && !ssoRedirecting;
+  useEffect(() => {
+    if (!showLocalForm) return;
+    let cancelled = false;
+    ifShowCaptcha()
+      .then(({ dat }) => {
+        if (cancelled) return;
+        const required = Boolean(dat?.show);
+        setShowcaptcha(required);
+        if (required) refreshCaptcha();
+      })
+      .catch(() => {
+        if (!cancelled) message.warning(t('get_captcha_failed'));
       });
+    return () => {
+      cancelled = true;
+    };
+  }, [showLocalForm]);
+
+  const login = async ({ username, password, verifyvalue }: { username: string; password: string; verifyvalue?: string }) => {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const { dat: rsa } = await getRSAConfig();
+      const authPassword = rsa.OpenRSA ? RsaEncry(password, rsa.RSAPublicKey) : password;
+      if (authPassword === false) throw new Error('Local password encryption failed');
+      const { dat, err } = await authLogin(username, authPassword, captchaidRef.current, verifyvalue);
+      if (err) throw new Error(err);
+      localStorage.setItem(AccessTokenKey, dat.access_token);
+      localStorage.setItem('refresh_token', dat.refresh_token);
+      window.location.href = redirect;
+    } catch (error) {
+      const detail = typeof error === 'object' && error && 'message' in error ? String(error.message).toLowerCase() : '';
+      const credentialError = detail.includes('username or password invalid') || detail === 'site identity login required';
+      setLocalError(credentialError ? 'credentials' : 'failed');
+      if (showcaptcha) refreshCaptcha();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  useEffect(() => {
+    const restoreLogin = (event: PageTransitionEvent) => {
+      if (event.persisted) setConnecting(false);
+    };
+    window.addEventListener('pageshow', restoreLogin);
+    return () => window.removeEventListener('pageshow', restoreLogin);
+  }, []);
+
+  const openSSO = async (provider: string, label: string) => {
+    if (connecting) return;
+    setConnecting(true);
+    try {
+      const { dat } = await SSO_REDIRECT_GETTERS[provider](redirect);
+      if (!dat) {
+        message.warning(t('sso_no_url', { name: label }));
+        setConnecting(false);
+        return;
+      }
+      if (provider === 'cas') {
+        localStorage.setItem('CAS_state', dat.state);
+      }
+      window.location.href = provider === 'cas' ? dat.redirect : dat;
+    } catch {
+      // The request helper displays the server error.
+      setConnecting(false);
+    }
   };
 
   if (ssoRedirecting) {
     return (
-      <div className='login-warp'>
-        <Spin size='large' />
+      <div className='login-warp ops-login-redirecting'>
+        <div className='ops-login-wait' role='status'>
+          <Spin />
+          <span>{t('connecting_identity')}</span>
+        </div>
       </div>
     );
   }
 
+  const alternateProviders = ALTERNATE_PROVIDERS.filter(([key]) => displayName[key]);
+  searchParams.delete('sso');
+  if (localMode) searchParams.delete('admin');
+  else searchParams.set('admin', '');
+  if (searchParams.has('redirect')) searchParams.set('redirect', redirect);
+  const switchQuery = searchParams.toString();
+  const switchPath = switchQuery ? `${loginEntryPath}?${switchQuery}` : loginEntryPath;
+
   return (
-    <div className='login-warp'>
-      <div className='banner integration'>
-        <img src={'/image/login-dashboard.svg'} style={{ margin: '0 60px', zIndex: 5, width: 632 }}></img>
+    <main className='ops-login'>
+      <img
+        className='ops-login-artwork'
+        src={backgroundURL}
+        alt=''
+        aria-hidden='true'
+        data-ready={artworkReady}
+        onLoad={({ currentTarget }) =>
+          void currentTarget.decode().then(
+            () => setArtworkReady(true),
+            () => {},
+          )
+        }
+      />
+      <div className='ops-login-brand'>
+        {siteLogo ? (
+          <img className='ops-login-custom-logo' src={siteLogo} alt={PRODUCT_NAME} />
+        ) : (
+          <>
+            <span className='ops-login-mark' data-ready={markReady}>
+              <img src={BRAND_ASSETS.mark} alt='' onLoad={() => setMarkReady(true)} />
+            </span>
+            <span>{PRODUCT_NAME}</span>
+          </>
+        )}
       </div>
-      <div className='login-panel'>
-        <div className='login-main  integration'>
-          <div className='login-title'>
-            <img
-              src={siteInfo?.login_page_logo_url || (document.body.classList.contains('theme-dark') ? BRAND_ASSETS.dark : BRAND_ASSETS.light)}
-              alt={PRODUCT_NAME}
-              style={{ width: '120px' }}
-            />
-            {!siteInfo?.login_page_logo_url && <div className='mt-3 text-[18px] font-semibold'>{PRODUCT_NAME}</div>}
-          </div>
-          <Form form={form} layout='vertical' requiredMark={true}>
-            <Form.Item
-              label={t('username')}
-              name='username'
-              rules={[
-                {
-                  required: true,
-                  message: t('username_required'),
-                },
-              ]}
+
+      <div className='ops-login-language'>
+        <Dropdown
+          trigger={['click']}
+          overlay={
+            <Menu
+              onSelect={({ key }) => {
+                i18n.changeLanguage(key);
+                setCurLanguage(i18nMap[key]);
+                localStorage.setItem('language', key);
+              }}
+              selectable
+              selectedKeys={[i18n.language]}
             >
-              <Input placeholder={t('username_required')} prefix={<UserOutlined />} />
-            </Form.Item>
-            <Form.Item
-              label={t('password')}
-              name='password'
-              rules={[
-                {
-                  required: true,
-                  message: t('password_required'),
-                },
-              ]}
-            >
-              <Input type='password' placeholder={t('password_required')} onPressEnter={handleSubmit} prefix={<LockOutlined />} />
-            </Form.Item>
+              {Object.entries(i18nMap).map(([key, label]) => (
+                <Menu.Item key={key}>{label}</Menu.Item>
+              ))}
+            </Menu>
+          }
+        >
+          <button type='button' aria-label={t('language')}>
+            {curLanguage}
+          </button>
+        </Dropdown>
+      </div>
 
-            <div className='text-[14px]'>
-              <Form.Item
-                label={t('verifyvalue')}
-                name='verifyvalue'
-                rules={[
-                  {
-                    required: showcaptcha,
-                    message: t('verifyvalue_required'),
-                  },
-                ]}
-                hidden={!showcaptcha}
-              >
-                <Input placeholder={t('verifyvalue_required')} onPressEnter={handleSubmit} prefix={<PictureOutlined />} />
-              </Form.Item>
-
-              <img
-                ref={verifyimgRef}
-                className='mb-4'
-                style={{
-                  display: showcaptcha ? 'inline-block' : 'none',
-                }}
-                onClick={refreshCaptcha}
-                alt={t('click_get_verify')}
-              />
-            </div>
-
-            <Form.Item>
-              <Button type='primary' onClick={handleSubmit}>
-                {t('login')}
-              </Button>
-            </Form.Item>
-            {_.some(displayName, (value) => {
-              return !!value;
-            }) && (
-              <div className='mb-2 text-[14px]'>
-                <Space align='baseline'>
-                  <div>{t('other_types')}:</div>
-                  {displayName.oidc && (
-                    <a
-                      onClick={() => {
-                        getRedirectURL(redirect).then((res) => {
-                          if (res.dat) {
-                            window.location.href = res.dat;
-                          } else {
-                            message.warning(t('sso_no_url', { name: 'OIDC' }));
-                          }
-                        });
-                      }}
-                    >
-                      {displayName.oidc}
-                    </a>
-                  )}
-                  {displayName.cas && (
-                    <a
-                      onClick={() => {
-                        getRedirectURLCAS(redirect).then((res) => {
-                          if (res.dat) {
-                            window.location.href = res.dat.redirect;
-                            localStorage.setItem('CAS_state', res.dat.state);
-                          } else {
-                            message.warning(t('sso_no_url', { name: 'CAS' }));
-                          }
-                        });
-                      }}
-                    >
-                      {displayName.cas}
-                    </a>
-                  )}
-                  {displayName.oauth && (
-                    <a
-                      onClick={() => {
-                        getRedirectURLOAuth(redirect).then((res) => {
-                          if (res.dat) {
-                            window.location.href = res.dat;
-                          } else {
-                            message.warning(t('sso_no_url', { name: 'OAuth' }));
-                          }
-                        });
-                      }}
-                    >
-                      {displayName.oauth}
-                    </a>
-                  )}
-                  {displayName.custom && (
-                    <a
-                      onClick={() => {
-                        getRedirectURLCustom(redirect).then((res) => {
-                          if (res.dat) {
-                            window.location.href = res.dat;
-                          } else {
-                            message.warning(t('sso_no_url', { name: 'custom' }));
-                          }
-                        });
-                      }}
-                    >
-                      {displayName.custom}
-                    </a>
-                  )}
-                  {displayName.dingTalk && (
-                    <a
-                      onClick={() => {
-                        getRedirectURLDingtalk(redirect).then((res) => {
-                          if (res.dat) {
-                            window.location.href = res.dat;
-                          } else {
-                            message.warning(t('sso_no_url', { name: 'dingTalk' }));
-                          }
-                        });
-                      }}
-                    >
-                      {displayName.dingTalk}
-                    </a>
-                  )}
-                  {displayName.feishu && (
-                    <a
-                      onClick={() => {
-                        getRedirectURLFeishu(redirect).then((res) => {
-                          if (res.dat) {
-                            window.location.href = res.dat;
-                          } else {
-                            message.warning(t('sso_no_url', { name: 'feishu' }));
-                          }
-                        });
-                      }}
-                    >
-                      {displayName.feishu}
-                    </a>
-                  )}
-                </Space>
-              </div>
-            )}
-            <div className='text-[14px]'>
-              <Space>
-                <div>{t('language')}:</div>
-                <Dropdown
-                  overlay={
-                    <Menu
-                      onSelect={({ key }) => {
-                        i18n.changeLanguage(key);
-                        setCurLanguage(i18nMap[key]);
-                        localStorage.setItem('language', key);
-                      }}
-                      selectable
-                    >
-                      {Object.keys(i18nMap).map((el) => {
-                        return <Menu.Item key={el}>{i18nMap[el]}</Menu.Item>;
-                      })}
-                    </Menu>
-                  }
-                >
-                  <a onClick={(e) => e.preventDefault()}>{curLanguage}</a>
-                </Dropdown>
-              </Space>
-            </div>
-          </Form>
+      <section className='ops-login-card' aria-labelledby='ops-login-heading'>
+        <div className='ops-login-intro'>
+          <h1 id='ops-login-heading'>{t(localMode ? 'local_login' : 'account_login')}</h1>
+          <p>{t(localMode ? 'local_login_hint' : 'account_login_hint')}</p>
         </div>
-      </div>
-    </div>
+
+        {loadingConfig && !localMode && (
+          <div className='ops-login-wait' role='status'>
+            <Spin size='small' />
+            <span>{t('loading_config')}</span>
+          </div>
+        )}
+        {showOIDC && (
+          <Button type='primary' className='ops-login-submit' loading={connecting} onClick={() => openSSO('oidc', displayName.oidc)}>
+            {t(connecting ? 'connecting_identity' : 'organization_login')}
+          </Button>
+        )}
+        {showLocalForm && (
+          <Form form={form} layout='vertical' requiredMark={false} onFinish={login} onValuesChange={() => setLocalError(null)} preserve={false}>
+            <Form.Item name='username' label={t('username')} rules={[{ required: true, message: t('username_required') }]}>
+              <Input placeholder={t('username_required')} autoComplete='username' autoCapitalize='none' spellCheck={false} />
+            </Form.Item>
+            <Form.Item name='password' label={t('password')} rules={[{ required: true, message: t('password_required') }]}>
+              <Input.Password placeholder={t('password_required')} autoComplete='current-password' />
+            </Form.Item>
+
+            <Form.Item name='verifyvalue' label={t('verifyvalue')} rules={[{ required: showcaptcha, message: t('verifyvalue_required') }]} hidden={!showcaptcha}>
+              <Input placeholder={t('verifyvalue_required')} />
+            </Form.Item>
+            <button type='button' className='ops-login-captcha' onClick={refreshCaptcha} hidden={!showcaptcha}>
+              <img ref={verifyimgRef} alt={t('click_get_verify')} />
+            </button>
+            {localError && (
+              <p className='ops-login-error' role='alert'>
+                {t(localError === 'credentials' && displayName.oidc ? 'local_login_wrong_method' : 'local_login_failed')}
+              </p>
+            )}
+
+            <Button type='primary' htmlType='submit' className='ops-login-submit' loading={submitting}>
+              {t('login')}
+            </Button>
+          </Form>
+        )}
+
+        {!localMode && alternateProviders.length > 0 && (
+          <Space wrap className='ops-login-providers'>
+            <span>{t('other_types')}</span>
+            {alternateProviders.map(([key, provider]) => (
+              <Button key={key} type='link' disabled={connecting} onClick={() => openSSO(provider, displayName[key]!)}>
+                {displayName[key]}
+              </Button>
+            ))}
+          </Space>
+        )}
+        {(localMode || loadingConfig || displayName.oidc) && (
+          <div className='ops-login-switch'>
+            <a href={switchPath}>
+              {t(localMode ? 'return_to_account_login' : 'local_login')} <span aria-hidden='true'>→</span>
+            </a>
+          </div>
+        )}
+      </section>
+
+      <nav className='ops-login-services' aria-label={t('operations_systems')}>
+        {OPERATIONS.map(({ label, Icon, active }) => (
+          <button key={label} type='button' className='ops-login-service' aria-pressed={active} onClick={() => setShowServiceNotice(!active)}>
+            <Icon className='ops-login-service-icon' aria-hidden='true' />
+            <span className='ops-login-service-copy'>
+              <strong>{t(label)}</strong>
+              <span>{t(active ? 'current_service' : 'unavailable_service')}</span>
+            </span>
+          </button>
+        ))}
+        <div className='ops-login-notice' role='status'>
+          {showServiceNotice ? t('unavailable_service_hint') : ''}
+        </div>
+      </nav>
+    </main>
   );
 }

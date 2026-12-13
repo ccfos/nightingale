@@ -9,6 +9,7 @@ import (
 )
 
 type Center struct {
+	SiteVPNSocket string
 	// ExternalPushKeyFiles maps versioned signing references to center-only paths.
 	// Passwords are provisioned separately and never belong in application config.
 	ExternalPushKeyFiles   map[string]string
@@ -35,8 +36,10 @@ type Center struct {
 	RSA                   httpx.RSAConfig
 	AIAgent               AIAgent
 	Archives              ArchiveConfig
+	Topology              TopologyConfig
 	Collection            CollectionConfig
 	Ops                   OpsConfig
+	SiteAccess            SiteAccessConfig
 	RemoteDiagnostics     remotediag.Config
 
 	// Sandbox isolates execution of user-uploaded Skill Python/Bash scripts
@@ -144,6 +147,10 @@ type ArchiveConfig struct {
 	ExportTimeoutSeconds int
 }
 
+type TopologyConfig struct {
+	DataDir string
+}
+
 // CollectionConfig gates center-owned SNMP management and its dedicated provider route.
 type CollectionConfig struct {
 	// BackgroundDisabled serves APIs on a secondary Center without duplicate collection workers.
@@ -155,4 +162,32 @@ type CollectionConfig struct {
 	MaxConfigBytes     int
 	StaleSeconds       int
 	FutureSeconds      int
+}
+
+// SiteAccessConfig enables the optional GVA-managed access endpoints.
+type SiteAccessConfig struct {
+	Enable                bool
+	SiteID                string
+	TenantID              string
+	ControlOrigin         string
+	RemoteOrigin          string
+	SiteName              string
+	ControlCAFile         string
+	ClientCertFile        string
+	ClientKeyFile         string
+	GatewayKeyFile        string
+	MobileKeyFile         string
+	NotifyKeyFile         string
+	Issuer                string
+	ClientID              string
+	OIDCSecretFile        string
+	AlertPush             bool
+	AllowLANReadonlyGrace bool
+	LANBrandedLogin       bool
+	LANAdminOrigin        string
+	LANEmergencyUsers     []string
+	Bind                  string
+	ServerCertFile        string
+	ServerKeyFile         string
+	IngressCAFile         string
 }

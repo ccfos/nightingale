@@ -196,6 +196,7 @@ const zh_CN = {
   title: '通知媒介',
   basic_configuration: '基础配置',
   default_values: {
+    platform20_name: '2.0平台推送',
     platform10_name: '1.0平台推送',
     access_key_id: '需要改为实际的access_key_id',
     access_key_secret: '需要改为实际的access_key_secret',
@@ -229,7 +230,9 @@ const zh_CN = {
       cname_required: '参数名称不能为空',
     },
   },
+  platform20: { endpoint: 'GVA 报警接收地址', token: 'GVA 站点报警令牌' },
   request_configuration: {
+    platform20: '2.0平台推送配置',
     external_push: '1.0平台推送配置',
     jsm_alert: 'JSM 告警配置',
     discord: 'Discord 配置',
@@ -411,6 +414,7 @@ const zh_CN = {
   },
   types_select_placeholder: '类型',
   types: {
+    platform20: '2.0平台推送',
     external_push: '1.0平台推送',
     flashduty: 'FlashDuty',
     callback: '回调',

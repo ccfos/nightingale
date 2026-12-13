@@ -11,11 +11,12 @@ const zh_CN = {
   personalCollection: '个人收藏',
   menu: {
     ops_cases: '告警处置',
-    ops_knowledge: '运维知识',
+    ops_knowledge: '知识库',
 
     archives: '档案管理',
     cmdb: 'CMDB',
     rack_views: '机柜图',
+    topology: '拓扑图',
     infrastructure: '基础设施',
     business_group: '业务组',
     devices: '设备列表',

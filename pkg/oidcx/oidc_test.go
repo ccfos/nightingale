@@ -171,3 +171,67 @@ func TestVerifyAccessToken(t *testing.T) {
 		}
 	})
 }
+
+func TestOIDCDiscoveryUsesConfiguredProxy(t *testing.T) {
+	const issuer = "http://issuer.example.invalid/realm"
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.String() != issuer+"/.well-known/openid-configuration" {
+			t.Errorf("unexpected proxy request: %s", r.URL)
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"issuer":"%s","authorization_endpoint":"%s/auth","token_endpoint":"%s/token","jwks_uri":"%s/keys"}`, issuer, issuer, issuer, issuer)
+	}))
+	defer proxy.Close()
+
+	client, err := New(Config{Enable: true, SsoAddr: issuer, ClientId: "n9e-test", ProxyURL: proxy.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.Config.Endpoint.AuthURL != issuer+"/auth" {
+		t.Fatalf("unexpected authorization endpoint: %s", client.Config.Endpoint.AuthURL)
+	}
+}
+
+func TestOIDCBackchannelKeepsPublicIssuerAndExchangesCodeLocally(t *testing.T) {
+	const issuer = "https://issuer.example.invalid/realms/test"
+	const redirect = "https://n9e.example.invalid/callback"
+	backchannel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Host != "issuer.example.invalid" || r.Header.Get("X-Forwarded-Proto") != "https" {
+			t.Errorf("backchannel did not preserve public host and scheme")
+			http.Error(w, "invalid routing", http.StatusBadRequest)
+			return
+		}
+		switch r.URL.Path {
+		case "/realms/test/.well-known/openid-configuration":
+			fmt.Fprintf(w, `{"issuer":"%s","authorization_endpoint":"%s/auth","token_endpoint":"%s/token","jwks_uri":"%s/keys"}`, issuer, issuer, issuer, issuer)
+		case "/realms/test/token":
+			if err := r.ParseForm(); err != nil || r.Method != http.MethodPost || r.FormValue("code") != "fixture-code" || r.FormValue("redirect_uri") != redirect {
+				t.Errorf("backchannel changed the authorization code request")
+				http.Error(w, "invalid request", http.StatusBadRequest)
+				return
+			}
+			fmt.Fprint(w, `{"access_token":"fixture-token","token_type":"Bearer"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer backchannel.Close()
+
+	client, err := New(Config{
+		Enable: true, SsoAddr: issuer, BackchannelURL: backchannel.URL, RedirectURL: redirect,
+		ClientId: "n9e-test", ClientSecret: "fixture-secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.Provider == nil || client.Config.Endpoint.AuthURL != issuer+"/auth" || client.Config.Endpoint.TokenURL != issuer+"/token" {
+		t.Fatalf("unexpected endpoints: %+v", client.Config.Endpoint)
+	}
+	token, err := client.Config.Exchange(client.Ctx, "fixture-code")
+	if err != nil || token.AccessToken != "fixture-token" {
+		t.Fatalf("local code exchange failed: %v", err)
+	}
+}

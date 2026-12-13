@@ -135,7 +135,8 @@ export default function NotifyConfig(props: Props) {
               channelItem?.request_type !== 'flashduty' &&
               channelItem?.request_type !== 'pagerduty' &&
               channelItem?.ident !== 'callback' &&
-              channelItem?.request_type !== 'external_push'
+              channelItem?.request_type !== 'external_push' &&
+              channelItem?.request_type !== 'platform20'
                 ? 12
                 : 24
             }
@@ -151,7 +152,8 @@ export default function NotifyConfig(props: Props) {
           {channelItem?.request_type !== 'flashduty' &&
             channelItem?.request_type !== 'pagerduty' &&
             channelItem?.ident !== 'callback' &&
-            channelItem?.request_type !== 'external_push' && (
+            channelItem?.request_type !== 'external_push' &&
+            channelItem?.request_type !== 'platform20' && (
               <Col span={12}>
                 <TemplateSelect prefixNamePath={['notify_configs']} field={field} />
               </Col>

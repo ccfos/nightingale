@@ -201,6 +201,7 @@ const en_US = {
   title: 'Media types',
   basic_configuration: 'Basic configuration',
   default_values: {
+    platform20_name: 'Platform 2.0 push',
     platform10_name: '1.0平台推送',
     access_key_id: 'Replace with the actual access_key_id',
     access_key_secret: 'Replace with the actual access_key_secret',
@@ -236,7 +237,9 @@ const en_US = {
       cname_required: 'Parameter name is required',
     },
   },
+  platform20: { endpoint: 'GVA alert ingest URL', token: 'GVA site alert token' },
   request_configuration: {
+    platform20: 'Platform 2.0 push configuration',
     external_push: 'Platform 1.0 push configuration',
     jsm_alert: 'JSM Alert configuration',
     discord: 'Discord configuration',
@@ -423,6 +426,7 @@ const en_US = {
   },
   types_select_placeholder: 'Type',
   types: {
+    platform20: 'Platform 2.0 push',
     external_push: 'Platform 1.0 push',
     flashduty: 'FlashDuty',
     callback: 'Callback',
