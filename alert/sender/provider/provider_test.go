@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -120,10 +121,9 @@ func TestSendDingTalkNotification(t *testing.T) {
 	}
 }
 
-// TestSendWecomNotificationWithImage 真实调用企业微信机器人：
-// 先发 markdown，再发 image（当事件里有截图时）。
+// TestSendWecomNotification 真实调用企业微信机器人发送 Markdown。
 // 需要在 alert/sender/.env.json 配置 WecomBotKey。
-func TestSendWecomNotificationWithImage(t *testing.T) {
+func TestSendWecomNotification(t *testing.T) {
 	env := readSenderDotEnv(t)
 	wecomBotKey := senderEnvString(env, "WecomBotKey")
 	if wecomBotKey == "" {
@@ -168,15 +168,12 @@ func TestSendWecomNotificationWithImage(t *testing.T) {
 		Config: notifyChannel,
 		Events: []*models.AlertCurEvent{
 			{
-				Hash: "wecom-image-test",
-				ShotImageBase64: map[string]string{
-					"shot_1": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-				},
+				Hash: "wecom-test",
 			},
 		},
 		TplContent: map[string]interface{}{
-			"title":   "wecom image test",
-			"content": "wecom image test from provider test",
+			"title":   "wecom markdown test",
+			"content": "wecom markdown test from provider test",
 		},
 		CustomParams: map[string]string{
 			"key": wecomBotKey,
@@ -187,9 +184,6 @@ func TestSendWecomNotificationWithImage(t *testing.T) {
 	result := (&WecomProvider{}).Notify(context.Background(), req)
 	if result.Err != nil {
 		t.Fatalf("Wecom Notify failed: %v, response: %s", result.Err, result.Response)
-	}
-	if !strings.Contains(result.Response, "image_send") {
-		t.Fatalf("expect image send response, got: %s", result.Response)
 	}
 }
 
@@ -445,6 +439,42 @@ func TestSendAliYunSMSNotification(t *testing.T) {
 	resp := result.Response
 	if !strings.Contains(resp, "BizId") || !strings.Contains(resp, "RequestId") {
 		t.Errorf("响应不包含预期内容，得到: %s", resp)
+	}
+}
+
+func TestSendFlashDutyOmitsRawScreenshots(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var received []*models.AlertCurEvent
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			t.Errorf("decode request: %v", err)
+			return
+		}
+		if r.URL.Path != "/event/push" || len(received) != 1 || received[0] == nil {
+			t.Errorf("unexpected request: %s, %v", r.URL.Path, received)
+			return
+		}
+		event := received[0]
+		config, _ := event.RuleConfigJson.(map[string]any)
+		if event.Id != 42 || event.ShotImageBase64 != nil ||
+			event.AnnotationsJSON["img_key"] != "uploaded" || config["snapshot_pic_url"] != "uploaded" {
+			t.Errorf("unexpected outgoing event: %+v", event)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	event := &models.AlertCurEvent{
+		Id:              42,
+		ShotImageBase64: map[string]string{"board": "YWJj"},
+		AnnotationsJSON: map[string]string{"img_key": "uploaded"},
+		RuleConfigJson:  map[string]any{"snapshot_pic_url": "uploaded"},
+	}
+	config := &models.FlashDutyRequestConfig{IntegrationUrl: server.URL + "/event/push"}
+	if _, err := SendFlashDuty(config, []*models.AlertCurEvent{event}, 0, server.Client()); err != nil {
+		t.Fatal(err)
+	}
+	if event.ShotImageBase64["board"] != "YWJj" {
+		t.Fatal("the source event lost its screenshot")
 	}
 }
 
