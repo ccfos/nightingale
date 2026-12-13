@@ -1,10 +1,13 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"time"
 
@@ -14,6 +17,14 @@ import (
 )
 
 const smtpEnqueueTimeout = 5 * time.Second
+
+// EmailInlineImage is an image referenced as cid:ContentID in the HTML body.
+type EmailInlineImage struct {
+	ContentID   string
+	Filename    string
+	ContentType string
+	Data        []byte
+}
 
 type EmailProvider struct{}
 
@@ -36,11 +47,8 @@ func (p *EmailProvider) Notify(ctx context.Context, req *NotifyRequest) *NotifyR
 		return &NotifyResult{Target: target, Err: err}
 	}
 
-	m := gomail.NewMessage()
-	m.SetHeader("From", req.Config.RequestConfig.SMTPRequestConfig.From)
-	m.SetHeader("To", req.Sendtos...)
-	m.SetHeader("Subject", getMapString(req.TplContent, "subject"))
-	m.SetBody("text/html", getMapString(req.TplContent, "content"))
+	m := buildEmailMessage(req.Config.RequestConfig.SMTPRequestConfig.From,
+		req.Sendtos, req.TplContent, req.EmailInlineImages)
 
 	// 用 select 保护写入，避免消费者已退出导致的永久阻塞 / goroutine 泄漏
 	timer := time.NewTimer(smtpEnqueueTimeout)
@@ -83,10 +91,34 @@ func SendEmailNow(ncc *models.NotifyChannelConfig, events []*models.AlertCurEven
 	}
 	defer s.Close()
 
+	m := buildEmailMessage(ncc.RequestConfig.SMTPRequestConfig.From, sendtos, tpl, nil)
+	return gomail.Send(s, m)
+}
+
+func buildEmailMessage(from string, sendtos []string, tpl map[string]interface{}, images []EmailInlineImage) *gomail.Message {
 	m := gomail.NewMessage()
-	m.SetHeader("From", ncc.RequestConfig.SMTPRequestConfig.From)
+	m.SetHeader("From", from)
 	m.SetHeader("To", sendtos...)
 	m.SetHeader("Subject", getMapString(tpl, "subject"))
 	m.SetBody("text/html", getMapString(tpl, "content"))
-	return gomail.Send(s, m)
+
+	for _, image := range images {
+		contentType := image.ContentType
+		if contentType == "" {
+			contentType = http.DetectContentType(image.Data)
+		}
+		// SMTP can serialize the message after Notify has returned.
+		data := bytes.Clone(image.Data)
+		m.Embed(image.Filename,
+			gomail.SetHeader(map[string][]string{
+				"Content-ID":   {"<" + image.ContentID + ">"},
+				"Content-Type": {contentType},
+			}),
+			gomail.SetCopyFunc(func(w io.Writer) error {
+				_, err := w.Write(data)
+				return err
+			}),
+		)
+	}
+	return m
 }
