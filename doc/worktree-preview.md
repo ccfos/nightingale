@@ -168,9 +168,33 @@ Docker 网桥私有 IP 和独占端口。配置下发和指标写入分别核对
 临时文件与 sandbox socket 使用 `/tmp/n9ep-<instance-id>` 私有目录，避免长 worktree
 路径超出 Unix socket 长度限制。destroy 同时清理该目录。
 
-网关独立会话后台运行，并管理同组 n9e 子进程。Ctrl-C 或关闭 Agent 不停止实例。
+网关独立会话后台运行，并管理同组 n9e 子进程。关闭终端不影响独立会话，但上级服务停止时可能清理整个控制组。
 stop 校验 PID 与 Linux starttime，防止误杀复用 PID；先 SIGTERM 优雅关闭，再按需
 强制退出。网关被杀时子进程也会结束。销毁只删除 manager 所属实例数据，不删源码。
+
+### 开机和异常退出恢复
+
+默认状态目录的主机可安装用户级定时器。确保用户已启用 linger、Docker 和预览隧道已设为开机启动。
+在仓库根目录执行以下命令，管理脚本升级后也用同一组命令更新主机副本。
+
+```bash
+install -d -m 700 ~/.local/lib/n9e-preview ~/.config/systemd/user
+install -m 600 scripts/{preview.py,preview_services.py,preview_recover.py} ~/.local/lib/n9e-preview/
+install -m 600 scripts/n9e-preview-recover.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now n9e-preview-recover.timer
+```
+
+启动后约 10 秒首次检查，随后每次检查结束约 15 秒再查。恢复程序与管理器共用
+`manager.lock`，仅恢复 dev0 到 dev9 中保留 PID 和启动时间但原进程已退出的实例。
+复用原有 manifest、二进制、配置和数据库，不触发构建。手动停用请用
+`python3 -B scripts/preview.py stop` 或 `destroy`，直接结束进程会触发恢复。
+已停止、已销毁、未完成构建及 stable 实例不自动启动。外部采集器、站点代理等由各自服务管理。
+检查 `journalctl --user -u n9e-preview-recover.service` 及各实例的 preview.log 定位失败。
+停用全机自动恢复用 `systemctl --user disable --now n9e-preview-recover.timer`。
+可用 `python3 -B scripts/test_preview_recovery_systemd.py` 做独立临时进程的退出恢复测试。
+
+### 构建和健康检查
 
 源码指纹包含 Git 跟踪文件（包括已跟踪但被 ignore 的 statik）及未跟踪、未 ignore
 文件；不包含运行数据和依赖缓存。构建中源码变化会失败，停止编辑后 refresh。

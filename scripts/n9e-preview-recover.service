@@ -1,0 +1,7 @@
+[Unit]
+Description=Recover interrupted Nightingale development previews
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/python3 -B %h/.local/lib/n9e-preview/preview_recover.py

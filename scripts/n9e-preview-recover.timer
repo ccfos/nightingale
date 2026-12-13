@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Nightingale development previews at boot and after exits
+
+[Timer]
+OnStartupSec=10s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
