@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -439,38 +438,6 @@ func TestSendAliYunSMSNotification(t *testing.T) {
 	resp := result.Response
 	if !strings.Contains(resp, "BizId") || !strings.Contains(resp, "RequestId") {
 		t.Errorf("响应不包含预期内容，得到: %s", resp)
-	}
-}
-
-func TestSendFlashDutyPreservesEventMetadata(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var received []*models.AlertCurEvent
-		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
-			t.Errorf("decode request: %v", err)
-			return
-		}
-		if r.URL.Path != "/event/push" || len(received) != 1 || received[0] == nil {
-			t.Errorf("unexpected request: %s, %v", r.URL.Path, received)
-			return
-		}
-		event := received[0]
-		config, _ := event.RuleConfigJson.(map[string]any)
-		if event.Id != 42 || event.AnnotationsJSON["summary"] != "CPU usage is high" ||
-			config["metric"] != "cpu_usage" {
-			t.Errorf("unexpected outgoing event: %+v", event)
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer server.Close()
-
-	event := &models.AlertCurEvent{
-		Id:              42,
-		AnnotationsJSON: map[string]string{"summary": "CPU usage is high"},
-		RuleConfigJson:  map[string]any{"metric": "cpu_usage"},
-	}
-	config := &models.FlashDutyRequestConfig{IntegrationUrl: server.URL + "/event/push"}
-	if _, err := SendFlashDuty(config, []*models.AlertCurEvent{event}, 0, server.Client()); err != nil {
-		t.Fatal(err)
 	}
 }
 

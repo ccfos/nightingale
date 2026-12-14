@@ -51,7 +51,7 @@ type FeishuAppProvider struct {
 	CardElements []map[string]any
 }
 
-func (p *FeishuAppProvider) Ident() string { return "feishuapp" }
+func (p *FeishuAppProvider) Ident() string { return models.FeishuApp }
 
 func (p *FeishuAppProvider) Check(config *models.NotifyChannelConfig) error {
 	if config.RequestType != p.Ident() {

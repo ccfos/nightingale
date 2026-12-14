@@ -16,16 +16,14 @@ import (
 	"github.com/toolkits/pkg/logger"
 )
 
-const FlashDutyIdent = "flashduty"
-
 type FlashDutyProvider struct{}
 
 func (p *FlashDutyProvider) Ident() string {
-	return FlashDutyIdent
+	return models.FlashDuty
 }
 
 func (p *FlashDutyProvider) Check(config *models.NotifyChannelConfig) error {
-	if config.RequestType != FlashDutyIdent {
+	if config.RequestType != models.FlashDuty {
 		return errors.New("flashduty provider requires request_type: flashduty")
 	}
 	return config.ValidateFlashDutyRequestConfig()

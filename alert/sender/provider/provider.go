@@ -34,7 +34,6 @@ type NotifyRequest struct {
 	ImGroupRobotCodes    map[string]string         // 钉钉群 openConversationId -> robotCode, 由 BuildNotifyContext 预取
 	HttpClient           *http.Client              // 由 cache 层提供
 	SmtpChan             chan *models.EmailContext // 由 cache 层提供 (仅 smtp 类型)
-	EmailInlineImages    []EmailInlineImage			// 邮件内联图片
 	SiteUrl              string
 }
 
