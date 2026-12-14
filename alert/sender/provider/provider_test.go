@@ -442,7 +442,7 @@ func TestSendAliYunSMSNotification(t *testing.T) {
 	}
 }
 
-func TestSendFlashDutyOmitsRawScreenshots(t *testing.T) {
+func TestSendFlashDutyPreservesEventMetadata(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var received []*models.AlertCurEvent
 		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
@@ -455,8 +455,8 @@ func TestSendFlashDutyOmitsRawScreenshots(t *testing.T) {
 		}
 		event := received[0]
 		config, _ := event.RuleConfigJson.(map[string]any)
-		if event.Id != 42 || event.ShotImageBase64 != nil ||
-			event.AnnotationsJSON["img_key"] != "uploaded" || config["snapshot_pic_url"] != "uploaded" {
+		if event.Id != 42 || event.AnnotationsJSON["summary"] != "CPU usage is high" ||
+			config["metric"] != "cpu_usage" {
 			t.Errorf("unexpected outgoing event: %+v", event)
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -465,16 +465,12 @@ func TestSendFlashDutyOmitsRawScreenshots(t *testing.T) {
 
 	event := &models.AlertCurEvent{
 		Id:              42,
-		ShotImageBase64: map[string]string{"board": "YWJj"},
-		AnnotationsJSON: map[string]string{"img_key": "uploaded"},
-		RuleConfigJson:  map[string]any{"snapshot_pic_url": "uploaded"},
+		AnnotationsJSON: map[string]string{"summary": "CPU usage is high"},
+		RuleConfigJson:  map[string]any{"metric": "cpu_usage"},
 	}
 	config := &models.FlashDutyRequestConfig{IntegrationUrl: server.URL + "/event/push"}
 	if _, err := SendFlashDuty(config, []*models.AlertCurEvent{event}, 0, server.Client()); err != nil {
 		t.Fatal(err)
-	}
-	if event.ShotImageBase64["board"] != "YWJj" {
-		t.Fatal("the source event lost its screenshot")
 	}
 }
 

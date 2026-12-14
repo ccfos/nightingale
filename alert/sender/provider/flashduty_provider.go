@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,15 +66,7 @@ func SendFlashDuty(config *models.FlashDutyRequestConfig, events []*models.Alert
 		return "", errors.New("http client not found")
 	}
 
-	payload := slices.Clone(events)
-	for i, event := range events {
-		if event != nil && event.ShotImageBase64 != nil {
-			copied := *event
-			copied.ShotImageBase64 = nil
-			payload[i] = &copied
-		}
-	}
-	body, err := json.Marshal(payload)
+	body, err := json.Marshal(events)
 	if err != nil {
 		return "", err
 	}
