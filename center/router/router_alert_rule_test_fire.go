@@ -677,7 +677,7 @@ func (rt *Router) runTestFireNotify(cfg *models.AlertRule, event *models.AlertCu
 				results = append(results, item)
 				continue
 			}
-			resp, err := SendNotifyChannelMessage(rt.Ctx, rt.UserCache, rt.UserGroupCache, nc, []*models.AlertCurEvent{sendEvent})
+			resp, err := sendNotifyChannelMessage(rt.Ctx, rt.UserCache, rt.UserGroupCache, nc, []*models.AlertCurEvent{sendEvent}, rt.TestFireNotifyPrepare)
 			if err != nil {
 				item["sent"] = false
 				item["error"] = redactSensitive(err.Error())
