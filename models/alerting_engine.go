@@ -141,6 +141,80 @@ func AlertingEngineGetsAlive(ctx *ctx.Context, aliveSince int64) ([]AlertingEngi
 	return arr, err
 }
 
+// AlertingEngineGetsAliveOfCluster 一次取回引擎集群 cluster 的心跳行，以及数据源 datasourceIds
+// 上的心跳行（不限引擎集群），只取 clock > aliveSince 的。naming 用它替掉逐个数据源查存活实例，
+// 两类行的筛选条件分别与 ActiveServersByEngineName、ActiveServers 一致。
+func AlertingEngineGetsAliveOfCluster(ctx *ctx.Context, aliveSince int64, cluster string, datasourceIds []int64) ([]AlertingEngines, error) {
+	session := DB(ctx).Model(new(AlertingEngines)).Select("instance", "engine_cluster", "datasource_id")
+	if len(datasourceIds) == 0 {
+		session = session.Where("clock > ? and engine_cluster = ?", aliveSince, cluster)
+	} else {
+		session = session.Where("clock > ? and (engine_cluster = ? or datasource_id in ?)", aliveSince, cluster, datasourceIds)
+	}
+
+	var arr []AlertingEngines
+	err := session.Find(&arr).Error
+	return arr, err
+}
+
+// AlertingEngineHeartbeatBatch 在中心侧一次上报实例 instance 在多个数据源上的心跳，只供中心调用；
+// edge 仍逐个数据源走 AlertingEngineHeartbeatWithCluster 的 HTTP 接口。
+//
+// 逐个数据源 COUNT + UPDATE 时，一轮心跳的 SQL 条数随数据源数线性增长。库一变慢（例如 OceanBase
+// 上高频更新的小表堆积 MVCC 历史版本，单条查询涨到几百毫秒），一轮耗时就会超过 30 秒的存活窗口，
+// 实例彼此判定过期，规则停摆。这里改为一次查出已有的行、一条 UPDATE 刷新 clock、缺的行批量插入，
+// SQL 条数与数据源数无关。
+//
+// UPDATE 必须带 datasource_id in：只按 instance + engine_cluster 更新，会把已经不归本集群的数据源的
+// 旧行一直续活，接手该数据源的集群会把本实例算进哈希环，落到本实例上的规则就没人执行了。
+func AlertingEngineHeartbeatBatch(ctx *ctx.Context, instance, cluster string, datasourceIds []int64) error {
+	if len(datasourceIds) == 0 {
+		return nil
+	}
+
+	var existing []int64
+	err := DB(ctx).Model(new(AlertingEngines)).
+		Where("instance = ? and engine_cluster = ? and datasource_id in ?", instance, cluster, datasourceIds).
+		Distinct("datasource_id").Pluck("datasource_id", &existing).Error
+	if err != nil {
+		return err
+	}
+
+	now := time.Now().Unix()
+	if len(existing) > 0 {
+		err = DB(ctx).Model(new(AlertingEngines)).
+			Where("instance = ? and engine_cluster = ? and datasource_id in ?", instance, cluster, existing).
+			Update("clock", now).Error
+		if err != nil {
+			return err
+		}
+	}
+
+	seen := make(map[int64]struct{}, len(datasourceIds))
+	for _, id := range existing {
+		seen[id] = struct{}{}
+	}
+
+	var missing []AlertingEngines
+	for _, id := range datasourceIds {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		missing = append(missing, AlertingEngines{
+			Instance:      instance,
+			EngineCluster: cluster,
+			DatasourceId:  id,
+			Clock:         now,
+		})
+	}
+
+	if len(missing) == 0 {
+		return nil
+	}
+	return DB(ctx).Create(&missing).Error
+}
+
 type HeartbeatInfo struct {
 	Instance      string `json:"instance"`
 	EngineCluster string `json:"engine_cluster"`
