@@ -725,6 +725,12 @@ func (p *Processor) fillTags(anomalyPoint models.AnomalyPoint) {
 	tags = append(tags, "rulename="+p.rule.Name)
 	for _, tag := range tags {
 		arr := strings.SplitN(tag, "=", 2)
+		if len(arr) != 2 {
+			// A tag without "=" can be stored by paths that skip AlertRule.Verify
+			// (e.g. batch field updates); skip it instead of panicking the engine.
+			logger.Warningf("alert_eval_%d datasource_%d invalid append tag %q: missing '='", p.rule.Id, p.datasourceId, tag)
+			continue
+		}
 
 		var defs = []string{
 			"{{$labels := .TagsMap}}",

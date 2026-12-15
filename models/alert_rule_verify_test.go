@@ -298,3 +298,22 @@ func TestAlertRuleVerify_EffectiveTimeFormat(t *testing.T) {
 		})
 	}
 }
+
+func TestAlertRuleUpdateColumn_RejectsInvalidAppendTags(t *testing.T) {
+	ar := &models.AlertRule{}
+	for _, tc := range []struct {
+		value   interface{}
+		wantErr string
+	}{
+		{"team", "AppendTags(team) invalid"},
+		// strings.Fields splits on the full-width space, leaving "team" without "="
+		{"env=prod\u3000team", "AppendTags(team) invalid"},
+		{"env=prod env=dev", "AppendTags has duplicate key: env"},
+		{"[]", "AppendTags([]) invalid"},
+		{float64(1), "append_tags must be a string"},
+	} {
+		if err := ar.UpdateColumn(nil, "append_tags", tc.value); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Fatalf("append_tags %v: expected error containing %q, got: %v", tc.value, tc.wantErr, err)
+		}
+	}
+}
