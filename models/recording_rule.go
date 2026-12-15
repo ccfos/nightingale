@@ -166,12 +166,8 @@ func (re *RecordingRule) Verify() error {
 	}
 
 	re.AppendTags = strings.TrimSpace(re.AppendTags)
-	rer := strings.Fields(re.AppendTags)
-	for i := 0; i < len(rer); i++ {
-		pair := strings.Split(rer[i], "=")
-		if len(pair) != 2 || !model.LabelNameRE.MatchString(pair[0]) {
-			return fmt.Errorf("AppendTags(%s) invalid", rer[i])
-		}
+	if err := verifyRecordingRuleAppendTags(re.AppendTags); err != nil {
+		return err
 	}
 
 	// Check if query_configs length exceeds TEXT type limit (65535 bytes)
@@ -229,7 +225,31 @@ func (re *RecordingRule) Update(ctx *ctx.Context, ref RecordingRule) error {
 }
 
 func (re *RecordingRule) UpdateFieldsMap(ctx *ctx.Context, fields map[string]interface{}) error {
+	// Batch field updates skip Verify, so check append tags here as well.
+	if v, ok := fields["append_tags"]; ok {
+		s, isStr := v.(string)
+		if !isStr {
+			return errors.New("append_tags must be a string")
+		}
+		s = strings.TrimSpace(s)
+		if err := verifyRecordingRuleAppendTags(s); err != nil {
+			return err
+		}
+		fields["append_tags"] = s
+	}
 	return DB(ctx).Model(re).Updates(fields).Error
+}
+
+// verifyRecordingRuleAppendTags checks append tags the way the engine reads
+// them: split by strings.Fields, every tag key=value with a valid label name.
+func verifyRecordingRuleAppendTags(appendTags string) error {
+	for _, tag := range strings.Fields(appendTags) {
+		pair := strings.Split(tag, "=")
+		if len(pair) != 2 || !model.LabelNameRE.MatchString(pair[0]) {
+			return fmt.Errorf("AppendTags(%s) invalid", tag)
+		}
+	}
+	return nil
 }
 
 func RecordingRuleDels(ctx *ctx.Context, ids []int64, groupId int64) error {
