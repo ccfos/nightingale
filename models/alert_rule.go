@@ -572,6 +572,24 @@ func (ar *AlertRule) TableName() string {
 	return "alert_rule"
 }
 
+// verifyAppendTags checks append tags the way the engine reads them: split by
+// strings.Fields, which also splits on non-ASCII whitespace such as a full-width
+// space, every tag must be key=value and every key unique.
+func verifyAppendTags(appendTags string) error {
+	appendTagKeys := make(map[string]struct{})
+	for _, tag := range strings.Fields(appendTags) {
+		pair := strings.SplitN(tag, "=", 2)
+		if len(pair) != 2 {
+			return fmt.Errorf("AppendTags(%s) invalid", tag)
+		}
+		if _, exists := appendTagKeys[pair[0]]; exists {
+			return fmt.Errorf("AppendTags has duplicate key: %s", pair[0])
+		}
+		appendTagKeys[pair[0]] = struct{}{}
+	}
+	return nil
+}
+
 func (ar *AlertRule) Verify() error {
 	if ar.GroupId < 0 {
 		return fmt.Errorf("GroupId(%d) invalid", ar.GroupId)
@@ -623,17 +641,8 @@ func (ar *AlertRule) Verify() error {
 	// }
 
 	ar.AppendTags = strings.TrimSpace(ar.AppendTags)
-	arr := strings.Fields(ar.AppendTags)
-	appendTagKeys := make(map[string]struct{})
-	for i := 0; i < len(arr); i++ {
-		if !strings.Contains(arr[i], "=") {
-			return fmt.Errorf("AppendTags(%s) invalid", arr[i])
-		}
-		pair := strings.SplitN(arr[i], "=", 2)
-		if _, exists := appendTagKeys[pair[0]]; exists {
-			return fmt.Errorf("AppendTags has duplicate key: %s", pair[0])
-		}
-		appendTagKeys[pair[0]] = struct{}{}
+	if err := verifyAppendTags(ar.AppendTags); err != nil {
+		return err
 	}
 
 	gids := strings.Fields(ar.NotifyGroups)
@@ -1144,6 +1153,19 @@ func (ar *AlertRule) UpdateColumn(ctx *ctx.Context, column string, value interfa
 			"notify_rule_ids": []int64{},
 		}
 		return DB(ctx).Model(ar).Updates(updates).Error
+	}
+
+	// Batch field updates skip Verify, so check append tags here as well.
+	if column == "append_tags" {
+		s, ok := value.(string)
+		if !ok {
+			return errors.New("append_tags must be a string")
+		}
+		s = strings.TrimSpace(s)
+		if err := verifyAppendTags(s); err != nil {
+			return err
+		}
+		value = s
 	}
 
 	return DB(ctx).Model(ar).UpdateColumn(column, value).Error
