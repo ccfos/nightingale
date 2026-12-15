@@ -91,6 +91,9 @@ type Router struct {
 	TargetBgidChangeCheck TargetBgidChangeCheckFunc
 	AlertRuleModifyHook   AlertRuleModifyHookFunc
 
+	// TestFireNotifyPrepare prepares a matched test-fire notification before template rendering.
+	TestFireNotifyPrepare TestFireNotifyPreparer
+
 	// MCPExtraToolsets lets an embedder (e.g. the enterprise edition) register
 	// additional MCP toolsets on /mcp beyond n9e-mcp-server's defaults. Set it
 	// before Config(r); the registrars run when the /mcp handler is built.

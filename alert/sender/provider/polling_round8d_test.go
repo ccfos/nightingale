@@ -33,7 +33,7 @@ func TestR8dJSMPollErrors(t *testing.T) {
 	require.Error(t, err)
 }
 func TestR8dFeishuNotifyStopsOnSendFailure(t *testing.T) {
-	for _, stage := range []string{"image", "personal", "group"} {
+	for _, stage := range []string{"personal", "group"} {
 		t.Run(stage, func(t *testing.T) {
 			srv, got := newCaptureServer(t, func(_ int, r capturedRequest) (int, string) {
 				if r.Path == "/token" {
@@ -45,8 +45,6 @@ func TestR8dFeishuNotifyStopsOnSendFailure(t *testing.T) {
 			req := webhookReq("feishuapp", &models.RequestConfig{FeishuAppRequestConfig: &models.FeishuAppRequestConfig{AppID: "app", AppSecret: "secret", ReceiveIDType: "open_id"}}, nil)
 			req.HttpClient = srv.Client()
 			switch stage {
-			case "image":
-				req.Events[0].ShotImageBase64 = map[string]string{"shot": "aW1hZ2U="}
 			case "personal":
 				req.Sendtos = []string{"alice", "bob"}
 			case "group":

@@ -308,7 +308,16 @@ func NeedMessageTemplate(requestType string) bool {
 	return requestType != "flashduty" && requestType != "pagerduty"
 }
 
+// TestFireNotifyPreparer can supply a private event and configuration before rendering.
+type TestFireNotifyPreparer func(*ctx.Context, []*models.AlertCurEvent, *models.NotifyConfig,
+	*models.NotifyChannelConfig, *http.Client) ([]*models.AlertCurEvent, *models.NotifyConfig, error)
+
 func SendNotifyChannelMessage(ctx *ctx.Context, userCache *memsto.UserCacheType, userGroup *memsto.UserGroupCacheType, notifyConfig models.NotifyConfig, events []*models.AlertCurEvent) (string, error) {
+	return sendNotifyChannelMessage(ctx, userCache, userGroup, notifyConfig, events, nil)
+}
+
+func sendNotifyChannelMessage(ctx *ctx.Context, userCache *memsto.UserCacheType, userGroup *memsto.UserGroupCacheType,
+	notifyConfig models.NotifyConfig, events []*models.AlertCurEvent, prepare TestFireNotifyPreparer) (string, error) {
 	notifyChannels, err := models.NotifyChannelGets(ctx, notifyConfig.ChannelID, "", "", -1)
 	if err != nil {
 		return "", fmt.Errorf("failed to get notify channels: %v", err)
@@ -325,19 +334,39 @@ func SendNotifyChannelMessage(ctx *ctx.Context, userCache *memsto.UserCacheType,
 
 	siteUrl := resolveSiteUrl(ctx)
 
-	tplContent := make(map[string]interface{})
+	var messageTemplate *models.MessageTemplate
 	if NeedMessageTemplate(notifyChannel.RequestType) {
 		messageTemplates, err := models.MessageTemplateGets(ctx, notifyConfig.TemplateID, "", "")
 		if err != nil {
 			return "", fmt.Errorf("failed to get message templates: %v", err)
 		}
-
 		if len(messageTemplates) == 0 {
 			return "", fmt.Errorf("message template not found")
 		}
-		tplContent = messageTemplates[0].RenderEventForChannel(notifyChannel.RequestType, events, siteUrl)
+		messageTemplate = messageTemplates[0]
 	}
 
+	var client *http.Client
+	if prepare != nil {
+		client, err = models.GetHTTPClient(notifyChannel)
+		if err != nil {
+			return "", fmt.Errorf("failed to get http client: %v", err)
+		}
+		var preparedConfig *models.NotifyConfig
+		events, preparedConfig, err = prepare(ctx, events, &notifyConfig, notifyChannel, client)
+		if err != nil {
+			return "", err
+		}
+		notifyConfig = *preparedConfig
+	}
+
+	tplContent := make(map[string]interface{})
+	if messageTemplate != nil {
+		tplContent = messageTemplate.RenderEventForChannel(notifyChannel.RequestType, events, siteUrl)
+	}
+	if client != nil {
+		return deliverNotifyChannel(ctx, userCache, userGroup, notifyConfig, notifyChannel, events, tplContent, siteUrl, client)
+	}
 	return sendToNotifyChannel(ctx, userCache, userGroup, notifyConfig, notifyChannel, events, tplContent, siteUrl)
 }
 
@@ -357,6 +386,12 @@ func sendToNotifyChannel(ctx *ctx.Context, userCache *memsto.UserCacheType, user
 	if err != nil {
 		return "", fmt.Errorf("failed to get http client: %v", err)
 	}
+	return deliverNotifyChannel(ctx, userCache, userGroup, notifyConfig, notifyChannel, events, tplContent, siteUrl, client)
+}
+
+func deliverNotifyChannel(ctx *ctx.Context, userCache *memsto.UserCacheType, userGroup *memsto.UserGroupCacheType,
+	notifyConfig models.NotifyConfig, notifyChannel *models.NotifyChannelConfig,
+	events []*models.AlertCurEvent, tplContent map[string]interface{}, siteUrl string, client *http.Client) (string, error) {
 	nc, err := dispatch.BuildNotifyContext(ctx, userCache, userGroup, events, 0,
 		&notifyConfig, notifyChannel, tplContent, client, siteUrl)
 	if err != nil {
