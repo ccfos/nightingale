@@ -522,3 +522,11 @@ ALTER TABLE `source_token` ADD KEY `idx_source_token_token` (`token`);
    PostgreSQL 请执行：ALTER TABLE users ADD COLUMN disabled int NOT NULL DEFAULT 0;
    通常不需要手工执行，程序启动时的 AutoMigrate 会补上这一列 */
 ALTER TABLE `users` ADD COLUMN `disabled` int NOT NULL DEFAULT 0 COMMENT '0:enabled 1:disabled';
+
+/* v9 2026-12-11 widen alert_rule append_tags to varchar(1024): rules with many appended
+   labels did not fit in 255 characters. Saving a rule caps the appended labels, joined by
+   ",," together with rulename=<name>, at 768 characters, so each event's tags
+   (varchar(1024) in alert_cur_event / alert_his_event) keep 256 for the series labels.
+   PostgreSQL: ALTER TABLE alert_rule ALTER COLUMN append_tags TYPE varchar(1024);
+   Usually unnecessary to run by hand: the program widens the column on startup */
+ALTER TABLE `alert_rule` MODIFY COLUMN `append_tags` varchar(1024) NOT NULL DEFAULT '' COMMENT 'split by space: service=n9e mod=api';
