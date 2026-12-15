@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ccfos/nightingale/v6/models"
+	"github.com/ccfos/nightingale/v6/pkg/cronx"
 	"github.com/ccfos/nightingale/v6/pkg/ctx"
 
 	"github.com/robfig/cron/v3"
@@ -62,7 +63,7 @@ func CleanAlertHisEvent(ctx *ctx.Context, day int) {
 		return
 	}
 
-	c := cron.New()
+	c := cron.New(cron.WithChain(cronx.Recover("clean alert history events")))
 	_, err := c.AddFunc("0 2 * * *", func() {
 		cleanAlertHisEventInBatches(ctx, day)
 	})

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ccfos/nightingale/v6/models"
+	"github.com/ccfos/nightingale/v6/pkg/cronx"
 	"github.com/ccfos/nightingale/v6/pkg/ctx"
 
 	"github.com/robfig/cron/v3"
@@ -45,7 +46,7 @@ func cleanNotifyRecord(ctx *ctx.Context, day int) {
 
 // 每天凌晨1点执行清理任务
 func CleanNotifyRecord(ctx *ctx.Context, day int) {
-	c := cron.New()
+	c := cron.New(cron.WithChain(cronx.Recover("clean notify records")))
 	if day < 1 {
 		day = 7
 	}

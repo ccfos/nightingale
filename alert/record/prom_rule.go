@@ -8,6 +8,7 @@ import (
 
 	"github.com/ccfos/nightingale/v6/alert/astats"
 	"github.com/ccfos/nightingale/v6/models"
+	"github.com/ccfos/nightingale/v6/pkg/cronx"
 	"github.com/ccfos/nightingale/v6/prom"
 	"github.com/ccfos/nightingale/v6/pushgw/writer"
 	"github.com/robfig/cron/v3"
@@ -46,7 +47,10 @@ func NewRecordRuleContext(rule *models.RecordingRule, datasourceId int64, promCl
 		rule.CronPattern = fmt.Sprintf("@every %ds", rule.PromEvalInterval)
 	}
 
-	rrc.scheduler = cron.New(cron.WithSeconds(), cron.WithChain(cron.SkipIfStillRunning(cron.DefaultLogger)))
+	rrc.scheduler = cron.New(cron.WithSeconds(), cron.WithChain(
+		cron.SkipIfStillRunning(cron.DefaultLogger),
+		cronx.Recover(fmt.Sprintf("record rule_id:%d datasource_id:%d", rule.Id, datasourceId)),
+	))
 
 	// Validate first: AddFunc can panic (not just fail) on some malformed patterns.
 	if err := models.ValidateCronPattern(rule.CronPattern); err != nil {
