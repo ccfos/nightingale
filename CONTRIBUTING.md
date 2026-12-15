@@ -49,7 +49,7 @@ It adds a `needs-issue`, `needs-evidence` and/or `over-limit` label and a commen
 2. Edit the pull request description. Any edit re-runs the check, and the pull request is reopened once it passes.
 3. Do not force-push or delete the branch while the pull request is closed: GitHub cannot reopen it afterwards and you would have to open a new one.
 
-Maintainers can waive the whole check with the `skip-evidence-check` label, or only the size limit with `skip-size-limit`.
+Maintainers can waive the whole check with the `skip-evidence-check` label, or only the size limit with `skip-size-limit`. Only the author's own edits, reopens and pushes re-run the check; a maintainer's do not.
 
 ## Before you push
 

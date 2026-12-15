@@ -4,9 +4,9 @@ name: pr-evidence-check
 # first, evidence that the author ran the change on a real instance, and limits
 # on PR size and open PRs. A PR that does not qualify is labeled (`needs-issue`
 # / `needs-evidence` / `over-limit`), gets an explanatory comment and is closed;
-# editing the description re-runs the check and reopens it. Maintainers can
-# waive it with the `skip-evidence-check` label, or only the size limit with
-# `skip-size-limit`.
+# the author editing the description re-runs the check and reopens it.
+# Maintainers can waive it with the `skip-evidence-check` label, or only the
+# size limit with `skip-size-limit`.
 #
 # The PR template is only pre-filled in the web UI; PRs opened via
 # `gh pr create` (typical for automated / AI-generated submissions) bypass it
@@ -33,9 +33,17 @@ jobs:
   check:
     runs-on: ubuntu-latest
     # Saves a runner for the common case; pr-gate.js applies the full trust rules.
+    # Only the author's own actions re-run the check, plus a maintainer adding or
+    # removing a waiver label. A maintainer editing the description (e.g. clearing
+    # it before a squash merge), reopening the PR or pushing to its branch must not
+    # make the check re-judge the PR and close it under them, as happened on #3552.
     if: >-
       ${{ !github.event.pull_request.merged
-      && !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) }}
+      && !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+      && ((contains(fromJSON('["labeled","unlabeled"]'), github.event.action)
+          && contains(fromJSON('["skip-evidence-check","skip-size-limit"]'), github.event.label.name))
+        || (!contains(fromJSON('["labeled","unlabeled"]'), github.event.action)
+          && github.event.sender.login == github.event.pull_request.user.login)) }}
     steps:
       - uses: actions/checkout@v4
         with:

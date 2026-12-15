@@ -256,6 +256,7 @@ async function run({ github, context, core }) {
     body: pr.body,
   }, githubApi(github, owner, repo));
   core.info(`${problems.length > 0 ? 'failed' : 'passed'}: ${reason}`);
+  for (const p of problems) core.info(`- ${p.label}: ${p.text}`);
 
   const stale = labels.filter((name) => name in LABELS);
   const wanted = Object.keys(LABELS).filter((name) => problems.some((p) => p.label === name));
@@ -330,7 +331,7 @@ async function run({ github, context, core }) {
   if (closing) {
     await github.rest.pulls.update({ owner, repo, pull_number: pr.number, state: 'closed' });
   }
-  core.setFailed(`PR does not meet the contribution requirements: ${problems.length} problem(s)`);
+  core.setFailed(`PR does not meet the contribution requirements (${wanted.join(', ')}); see the bot comment on the PR`);
 }
 
 module.exports = run;
