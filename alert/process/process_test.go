@@ -199,3 +199,14 @@ func TestPushEventToQueueRecoveredNotTracked(t *testing.T) {
 		t.Fatal("队列里不能放活对象")
 	}
 }
+
+// A tag without "=" can reach the engine through batch field updates; fillTags
+// must skip it instead of panicking.
+func TestFillTagsSkipsTagWithoutEquals(t *testing.T) {
+	p := &Processor{rule: &models.AlertRule{Id: 1, Name: "r", AppendTagsJSON: []string{"env=prod", "team"}}}
+	p.fillTags(models.AnomalyPoint{})
+
+	if len(p.tagsMap) != 2 || p.tagsMap["env"] != "prod" || p.tagsMap["rulename"] != "r" {
+		t.Fatalf("unexpected tags: %v", p.tagsMap)
+	}
+}
