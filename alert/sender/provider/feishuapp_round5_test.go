@@ -12,23 +12,21 @@ import (
 
 func localFeishuEndpoints(t *testing.T, base string) {
 	t.Helper()
-	oldToken, oldImage, oldMessage := feishuAppTokenURL, feishuImageURL, feishuMessageAPIURL
+	oldToken, oldMessage := feishuAppTokenURL, feishuMessageAPIURL
 	oldSearch, oldUser := feishuChatSearchURL, feishuBatchUserIDURL
-	feishuAppTokenURL, feishuImageURL, feishuMessageAPIURL = base+"/token", base+"/image", base+"/message"
+	feishuAppTokenURL, feishuMessageAPIURL = base+"/token", base+"/message"
 	feishuChatSearchURL, feishuBatchUserIDURL = base+"/search", base+"/users"
 	t.Cleanup(func() {
-		feishuAppTokenURL, feishuImageURL, feishuMessageAPIURL = oldToken, oldImage, oldMessage
+		feishuAppTokenURL, feishuMessageAPIURL = oldToken, oldMessage
 		feishuChatSearchURL, feishuBatchUserIDURL = oldSearch, oldUser
 	})
 }
 
-func TestFeishuAppNotify_SendsScreenshotCardToUserAndGroup(t *testing.T) {
+func TestFeishuAppNotify_SendsPreparedCardToUserAndGroup(t *testing.T) {
 	server, requests := newCaptureServer(t, func(_ int, r capturedRequest) (int, string) {
 		switch r.Path {
 		case "/token":
 			return 200, `{"code":0,"tenant_access_token":"local-token"}`
-		case "/image":
-			return 200, `{"code":0,"data":{"image_key":"image-1"}}`
 		default:
 			return 200, `{"code":0,"data":{"message_id":"message-1"}}`
 		}
@@ -40,23 +38,21 @@ func TestFeishuAppNotify_SendsScreenshotCardToUserAndGroup(t *testing.T) {
 				AppID: "local-app", AppSecret: "local-secret", ReceiveIDType: " EMAIL ",
 			},
 		}},
-		Events:     []*models.AlertCurEvent{{ShotImageBase64: map[string]string{"shot": "aW1hZ2U="}}},
 		TplContent: map[string]interface{}{"content": "CPU high"},
 		Sendtos:    []string{" ", " alice@example.test "}, ImGroupIDs: []string{"", " chat-1 "},
 		HttpClient: server.Client(),
 	}
 
-	result := (&FeishuAppProvider{}).Notify(context.Background(), req)
+	provider := &FeishuAppProvider{CardElements: []map[string]any{{"tag": "img", "img_key": "image-1"}}}
+	result := provider.Notify(context.Background(), req)
 
 	require.NoError(t, result.Err)
 	require.Equal(t, "alice@example.test,chat-1", result.Target)
 	calls := requests()
-	require.Len(t, calls, 4)
+	require.Len(t, calls, 3)
 	require.JSONEq(t, `{"app_id":"local-app","app_secret":"local-secret"}`, string(calls[0].Body))
-	require.Equal(t, "/image", calls[1].Path)
-	require.Equal(t, "Bearer local-token", calls[1].Header.Get("Authorization"))
 	for i, want := range []string{"email", "chat_id"} {
-		call := calls[i+2]
+		call := calls[i+1]
 		require.Equal(t, http.MethodPost, call.Method)
 		require.Equal(t, "/message", call.Path)
 		require.Equal(t, want, call.Query.Get("receive_id_type"))
@@ -248,4 +244,28 @@ func TestFeishuAppCheck_AppliesNetworkDefaults(t *testing.T) {
 	require.Equal(t, 10000, app.Timeout)
 	require.Equal(t, 1, app.RetryTimes)
 	require.Equal(t, 1, app.RetrySleep)
+}
+
+func TestOpenPlatformToken_RejectsInvalidResponse(t *testing.T) {
+	cases := []struct {
+		name     string
+		response string
+		want     string
+	}{
+		{name: "invalid JSON", response: `{`, want: "parse token response failed"},
+		{name: "API failure", response: `{"code":999,"msg":"denied"}`, want: "code=999 msg=denied"},
+		{name: "missing token", response: `{"code":0}`, want: "get token failed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, got := newCaptureServer(t, always(200, tc.response))
+
+			localFeishuEndpoints(t, srv.URL)
+			token, err := GetFeishuTenantAccessToken(context.Background(), srv.Client(), "app", "secret")
+
+			require.Empty(t, token)
+			require.ErrorContains(t, err, tc.want)
+			require.Len(t, got(), 1)
+		})
+	}
 }

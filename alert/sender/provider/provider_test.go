@@ -120,10 +120,9 @@ func TestSendDingTalkNotification(t *testing.T) {
 	}
 }
 
-// TestSendWecomNotificationWithImage 真实调用企业微信机器人：
-// 先发 markdown，再发 image（当事件里有截图时）。
+// TestSendWecomNotification 真实调用企业微信机器人发送 Markdown。
 // 需要在 alert/sender/.env.json 配置 WecomBotKey。
-func TestSendWecomNotificationWithImage(t *testing.T) {
+func TestSendWecomNotification(t *testing.T) {
 	env := readSenderDotEnv(t)
 	wecomBotKey := senderEnvString(env, "WecomBotKey")
 	if wecomBotKey == "" {
@@ -168,15 +167,12 @@ func TestSendWecomNotificationWithImage(t *testing.T) {
 		Config: notifyChannel,
 		Events: []*models.AlertCurEvent{
 			{
-				Hash: "wecom-image-test",
-				ShotImageBase64: map[string]string{
-					"shot_1": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-				},
+				Hash: "wecom-test",
 			},
 		},
 		TplContent: map[string]interface{}{
-			"title":   "wecom image test",
-			"content": "wecom image test from provider test",
+			"title":   "wecom markdown test",
+			"content": "wecom markdown test from provider test",
 		},
 		CustomParams: map[string]string{
 			"key": wecomBotKey,
@@ -187,9 +183,6 @@ func TestSendWecomNotificationWithImage(t *testing.T) {
 	result := (&WecomProvider{}).Notify(context.Background(), req)
 	if result.Err != nil {
 		t.Fatalf("Wecom Notify failed: %v, response: %s", result.Err, result.Response)
-	}
-	if !strings.Contains(result.Response, "image_send") {
-		t.Fatalf("expect image send response, got: %s", result.Response)
 	}
 }
 
