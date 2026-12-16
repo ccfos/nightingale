@@ -9,14 +9,18 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	"github.com/ccfos/nightingale/v6/dskit/types"
 )
 
 // NewDB creates a new Gorm DB instance based on the provided gorm.Dialector and configures the connection pool
 func NewDB(ctx context.Context, dialector gorm.Dialector, maxIdleConns, maxOpenConns int, connMaxLifetime time.Duration) (*gorm.DB, error) {
-	// Create a new Gorm DB instance
-	db, err := gorm.Open(dialector, &gorm.Config{})
+	// Create a new Gorm DB instance with silent logger so init/query errors
+	// are returned to callers instead of leaking to stdout.
+	db, err := gorm.Open(dialector, &gorm.Config{
+		Logger: gormlogger.Discard,
+	})
 	if err != nil {
 		return db, err
 	}
