@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ccfos/nightingale/v6/models"
+	"github.com/ccfos/nightingale/v6/pkg/cronx"
 	"github.com/ccfos/nightingale/v6/pkg/ctx"
 
 	"github.com/robfig/cron/v3"
@@ -48,7 +49,7 @@ func cleanPipelineExecutionInBatches(ctx *ctx.Context, day int) {
 // day: 数据保留天数，默认 7 天
 // 使用分批删除方式，每批 100 条，间隔 10ms，避免大批量删除影响数据库性能
 func CleanPipelineExecution(ctx *ctx.Context, day int) {
-	c := cron.New()
+	c := cron.New(cron.WithChain(cronx.Recover("clean pipeline executions")))
 	if day < 1 {
 		day = 7 // default retention: 7 days
 	}
