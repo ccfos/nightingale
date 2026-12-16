@@ -247,7 +247,9 @@ func (ds *Datasource) Add(ctx *ctx.Context) error {
 
 	now := time.Now().Unix()
 	ds.CreatedAt = now
-	ds.UpdatedAt = now
+	if ds.UpdatedAt < now {
+		ds.UpdatedAt = now
+	}
 	return Insert(ctx, ds)
 }
 

@@ -8,11 +8,19 @@ import (
 )
 
 type PromClientMap struct {
+	// syncMu serializes loadFromDatabase across the background polling loop and
+	// on-demand SyncOnce calls triggered by datasource mutations or pub/sub.
+	syncMu sync.Mutex
+
 	sync.RWMutex
 	ctx           *ctx.Context
 	engineName    string
 	ReaderClients map[int64]prom.API
 	WriterClients map[int64]prom.WriterType
+	// options tracks the effective PromOption applied to this PromClientMap so
+	// multiple instances in the same process do not clobber change detection via
+	// the package-level PromOptions singleton.
+	options map[int64]PromOption
 }
 
 func (pc *PromClientMap) Set(datasourceId int64, r prom.API, w prom.WriterType) {
@@ -21,6 +29,12 @@ func (pc *PromClientMap) Set(datasourceId int64, r prom.API, w prom.WriterType) 
 	}
 	pc.Lock()
 	defer pc.Unlock()
+	if pc.ReaderClients == nil {
+		pc.ReaderClients = make(map[int64]prom.API)
+	}
+	if pc.WriterClients == nil {
+		pc.WriterClients = make(map[int64]prom.WriterType)
+	}
 	pc.ReaderClients[datasourceId] = r
 	pc.WriterClients[datasourceId] = w
 }
@@ -68,6 +82,7 @@ func (pc *PromClientMap) Reset() {
 
 	pc.ReaderClients = make(map[int64]prom.API)
 	pc.WriterClients = make(map[int64]prom.WriterType)
+	pc.options = make(map[int64]PromOption)
 }
 
 func (pc *PromClientMap) Del(datasourceId int64) {
@@ -75,4 +90,24 @@ func (pc *PromClientMap) Del(datasourceId int64) {
 	defer pc.Unlock()
 	delete(pc.ReaderClients, datasourceId)
 	delete(pc.WriterClients, datasourceId)
+	delete(pc.options, datasourceId)
+}
+
+func (pc *PromClientMap) getOption(datasourceId int64) (PromOption, bool) {
+	pc.RLock()
+	defer pc.RUnlock()
+	if pc.options == nil {
+		return PromOption{}, false
+	}
+	po, ok := pc.options[datasourceId]
+	return po, ok
+}
+
+func (pc *PromClientMap) setOption(datasourceId int64, po PromOption) {
+	pc.Lock()
+	if pc.options == nil {
+		pc.options = make(map[int64]PromOption)
+	}
+	pc.options[datasourceId] = po
+	pc.Unlock()
 }

@@ -146,6 +146,7 @@ func (rt *Router) datasourceGrafanaImport(c *gin.Context) {
 	}
 
 	results := make([]grafanaImportResult, 0, len(items))
+	imported := false
 	for i := range items {
 		ds := &items[i]
 		res := grafanaImportResult{Name: ds.Name}
@@ -172,6 +173,7 @@ func (rt *Router) datasourceGrafanaImport(c *gin.Context) {
 		// {type}.cluster_name 里，cluster_name 列由它派生（dscache 的 edge 过滤读的是列）。
 		// 导入是另一条落库路径，不补这段抄写的话，前端设置的关联引擎不会写进列、edge 过滤失效。
 		ds.ClusterName = clusterNameFromSettings(ds.SettingsJson)
+		ds.UpdatedAt = rt.nextDatasourceUpdatedAt()
 
 		if err := ds.Add(rt.Ctx); err != nil {
 			// 唯一索引在大小写不敏感 collation / 并发下可能拦下预检没发现的重名，兜底判 skipped。
@@ -181,6 +183,7 @@ func (rt *Router) datasourceGrafanaImport(c *gin.Context) {
 				res.Status, res.Reason = "failed", err.Error()
 			}
 		} else {
+			imported = true
 			existing[key] = true // 拦住同批次内的重复名
 			if ds.Status == "disabled" {
 				res.Status = "pending_auth"
@@ -189,6 +192,10 @@ func (rt *Router) datasourceGrafanaImport(c *gin.Context) {
 			}
 		}
 		results = append(results, res)
+	}
+
+	if imported {
+		rt.notifyDatasourceChanged()
 	}
 
 	Render(c, gin.H{"items": results}, nil)

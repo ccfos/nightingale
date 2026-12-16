@@ -36,7 +36,16 @@ type DatasourceCacheType struct {
 }
 
 func NewDatasourceCache(ctx *ctx.Context, stats *Stats) *DatasourceCacheType {
-	ds := &DatasourceCacheType{
+	ds := NewDatasourceCacheInMemory(ctx, stats)
+	ds.SyncDatasources()
+	return ds
+}
+
+// NewDatasourceCacheInMemory constructs a DatasourceCacheType without starting
+// the background polling loop or blocking on an initial DB read. Callers can
+// populate it on demand via SyncOnce or Set.
+func NewDatasourceCacheInMemory(ctx *ctx.Context, stats *Stats) *DatasourceCacheType {
+	return &DatasourceCacheType{
 		statTotal:           -1,
 		statLastUpdated:     -1,
 		ctx:                 ctx,
@@ -47,8 +56,6 @@ func NewDatasourceCache(ctx *ctx.Context, stats *Stats) *DatasourceCacheType {
 		DatasourceCheckHook: func(ctx *gin.Context) bool { return false },
 		DatasourceFilter:    func(ds []*models.Datasource, user *models.User) []*models.Datasource { return ds },
 	}
-	ds.SyncDatasources()
-	return ds
 }
 
 func (d *DatasourceCacheType) GetIDsByDsCateAndQueries(cate string, datasourceQueries []models.DatasourceQuery) []int64 {
@@ -117,6 +124,14 @@ func (d *DatasourceCacheType) GetStat() (total, lastUpdated int64) {
 	return d.statTotal, d.statLastUpdated
 }
 
+// SyncOnce refreshes the in-memory datasource snapshot immediately without
+// short-circuiting on second-granularity (total, max(updated_at)) statistics,
+// so same-second updates or delete+insert pairs are never skipped. It is a
+// no-op on uninitialized test stubs where ctx is nil.
+func (d *DatasourceCacheType) SyncOnce() error {
+	return d.syncDatasourcesWithMode(true)
+}
+
 func (d *DatasourceCacheType) SyncDatasources() {
 	err := d.syncDatasources()
 	if err != nil {
@@ -124,13 +139,6 @@ func (d *DatasourceCacheType) SyncDatasources() {
 	}
 
 	go d.loopSyncDatasources()
-}
-
-// SyncOnce 立即同步一次数据源缓存，不启动循环、失败也不终止进程。
-// 供配置写入后（如 upsert）主动调用，让新数据源立刻对 proxy / 查询可见，
-// 而不必等待 9 秒的下一个同步周期 —— 否则保存后立即查询会报 "no such datasource"。
-func (d *DatasourceCacheType) SyncOnce() error {
-	return d.syncDatasources()
 }
 
 func (d *DatasourceCacheType) loopSyncDatasources() {
@@ -144,6 +152,14 @@ func (d *DatasourceCacheType) loopSyncDatasources() {
 }
 
 func (d *DatasourceCacheType) syncDatasources() error {
+	return d.syncDatasourcesWithMode(false)
+}
+
+func (d *DatasourceCacheType) syncDatasourcesWithMode(force bool) error {
+	if d == nil || d.ctx == nil || (d.ctx.IsCenter && d.ctx.DB == nil) {
+		return nil
+	}
+
 	// 与 loopSyncDatasources 及各个 SyncOnce 调用方串行执行，详见 syncMu 的注释
 	d.syncMu.Lock()
 	defer d.syncMu.Unlock()
@@ -156,9 +172,11 @@ func (d *DatasourceCacheType) syncDatasources() error {
 		return errors.WithMessage(err, "failed to call DatasourceStatistics")
 	}
 
-	if !d.StatChanged(stat.Total, stat.LastUpdated) {
-		d.stats.GaugeCronDuration.WithLabelValues("sync_datasources").Set(0)
-		d.stats.GaugeSyncNumber.WithLabelValues("sync_datasources").Set(0)
+	if !force && !d.StatChanged(stat.Total, stat.LastUpdated) {
+		if d.stats != nil {
+			d.stats.GaugeCronDuration.WithLabelValues("sync_datasources").Set(0)
+			d.stats.GaugeSyncNumber.WithLabelValues("sync_datasources").Set(0)
+		}
 		dumper.PutSyncRecord("datasources", start.Unix(), -1, -1, "not changed")
 		return nil
 	}
@@ -172,8 +190,10 @@ func (d *DatasourceCacheType) syncDatasources() error {
 	d.Set(ds, stat.Total, stat.LastUpdated)
 
 	ms := time.Since(start).Milliseconds()
-	d.stats.GaugeCronDuration.WithLabelValues("sync_datasources").Set(float64(ms))
-	d.stats.GaugeSyncNumber.WithLabelValues("sync_datasources").Set(float64(len(ds)))
+	if d.stats != nil {
+		d.stats.GaugeCronDuration.WithLabelValues("sync_datasources").Set(float64(ms))
+		d.stats.GaugeSyncNumber.WithLabelValues("sync_datasources").Set(float64(len(ds)))
+	}
 	dumper.PutSyncRecord("datasources", start.Unix(), ms, len(ds), "success")
 
 	return nil

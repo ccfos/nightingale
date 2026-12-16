@@ -23,6 +23,7 @@ import (
 	"github.com/ccfos/nightingale/v6/center/integration"
 	"github.com/ccfos/nightingale/v6/models"
 	"github.com/ccfos/nightingale/v6/pkg/ginx"
+	pkgprom "github.com/ccfos/nightingale/v6/pkg/prom"
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/common/model"
 	"github.com/prometheus/prometheus/model/labels"
@@ -428,14 +429,24 @@ func (rt *Router) datasourceTemplateMatch(c *gin.Context) {
 	}
 	ginx.BindJSON(c, &req)
 
-	ds := rt.DatasourceCache.GetById(req.Id)
+	ds := rt.getDatasourceById(req.Id)
 	if ds == nil {
 		ginx.Bomb(http.StatusNotFound, "datasource not found")
 	}
 	if ds.PluginType != models.PROMETHEUS {
 		ginx.Bomb(http.StatusBadRequest, "only prometheus-like datasource is supported")
 	}
-	if rt.PromClients.IsNil(req.Id) {
+	var cli pkgprom.API
+	if rt.PromClients != nil {
+		cli = rt.PromClients.GetCli(req.Id)
+	}
+	if cli == nil {
+		rt.syncDatasourcesOnMiss()
+		if rt.PromClients != nil {
+			cli = rt.PromClients.GetCli(req.Id)
+		}
+	}
+	if cli == nil {
 		ginx.Bomb(http.StatusBadRequest, "prometheus client not ready, try again later")
 	}
 
@@ -457,7 +468,6 @@ func (rt *Router) datasourceTemplateMatch(c *gin.Context) {
 	// 因此按长度切成常数条批次：请求数只与哨兵总长度有关，仍不随组件数线性增长。
 	qctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()
-	cli := rt.PromClients.GetCli(req.Id)
 
 	hit := map[string]struct{}{}
 	for _, batch := range chunkSentinels(idx.sentinels, tplMatchMaxSelectorLen) {

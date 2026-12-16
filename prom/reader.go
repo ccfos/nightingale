@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -24,14 +25,21 @@ func NewPromClient(ctx *ctx.Context) *PromClientMap {
 // NewPromClientOfEngine 额外记录本进程所属的告警引擎集群：非 center 进程上，
 // 关联其他引擎集群的数据源不使用 internal_addr，改用中心 URL（见 loadFromDatabase）。
 func NewPromClientOfEngine(ctx *ctx.Context, engineName string) *PromClientMap {
-	pc := &PromClientMap{
+	pc := NewPromClientMap(ctx, engineName)
+	pc.InitReader()
+	return pc
+}
+
+// NewPromClientMap constructs a PromClientMap without starting the background
+// polling loop. Callers can trigger loads on demand via SyncOnce.
+func NewPromClientMap(ctx *ctx.Context, engineName string) *PromClientMap {
+	return &PromClientMap{
 		ReaderClients: make(map[int64]prom.API),
 		WriterClients: make(map[int64]prom.WriterType),
+		options:       make(map[int64]PromOption),
 		ctx:           ctx,
 		engineName:    engineName,
 	}
-	pc.InitReader()
-	return pc
 }
 
 func (pc *PromClientMap) InitReader() error {
@@ -44,7 +52,22 @@ func (pc *PromClientMap) InitReader() error {
 	return nil
 }
 
+// SyncOnce reloads Prometheus/Loki datasource clients immediately so newly
+// created or edited datasources are ready for queries without waiting for the
+// next 1-second background tick. Safe to call on nil or uninitialized stubs.
+func (pc *PromClientMap) SyncOnce() {
+	if pc == nil || pc.ctx == nil || (pc.ctx.IsCenter && pc.ctx.DB == nil) {
+		return
+	}
+	pc.loadFromDatabase()
+}
+
 func (pc *PromClientMap) loadFromDatabase() {
+	if pc == nil || pc.ctx == nil || (pc.ctx.IsCenter && pc.ctx.DB == nil) {
+		return
+	}
+	pc.syncMu.Lock()
+	defer pc.syncMu.Unlock()
 	var datasources []*models.Datasource
 	var err error
 	if !pc.ctx.IsCenter {
@@ -84,9 +107,16 @@ func (pc *PromClientMap) loadFromDatabase() {
 	for _, ds := range datasources {
 		dsId := ds.Id
 		var header []string
-		for k, v := range ds.HTTPJson.Headers {
-			header = append(header, k)
-			header = append(header, v)
+		if len(ds.HTTPJson.Headers) > 0 {
+			keys := make([]string, 0, len(ds.HTTPJson.Headers))
+			for k := range ds.HTTPJson.Headers {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			header = make([]string, 0, len(keys)*2)
+			for _, k := range keys {
+				header = append(header, k, ds.HTTPJson.Headers[k])
+			}
 		}
 
 		var writeAddr string
@@ -127,17 +157,19 @@ func (pc *PromClientMap) loadFromDatabase() {
 			}
 
 			logger.Infof("setClientFromPromOption success, datasourceId: %d", dsId)
+			pc.setOption(dsId, po)
 			PromOptions.Set(dsId, po)
 			continue
 		}
 
-		localPo, has := PromOptions.Get(dsId)
+		localPo, has := pc.getOption(dsId)
 		if !has || !localPo.Equal(po) {
 			if err = pc.setClientFromPromOption(dsId, po); err != nil {
 				logger.Errorf("failed to setClientFromPromOption: %v", err)
 				continue
 			}
 
+			pc.setOption(dsId, po)
 			PromOptions.Set(dsId, po)
 		}
 	}

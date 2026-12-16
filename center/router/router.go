@@ -5,9 +5,11 @@ import (
 	"net/http"
 	"path"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ccfos/nightingale/v6/aiagent"
@@ -113,6 +115,21 @@ type Router struct {
 	aiSkillSyncMu   sync.Mutex
 
 	aiSkillRemoteCommitCache *skill.RemoteCommitCache
+
+	// dsSyncOrigin identifies this Router instance on the cross-replica
+	// datasource invalidation pub/sub channel so self-published notifications
+	// are not applied twice. dsLastUpdatedAt tracks the highest issued
+	// datasource UpdatedAt timestamp to keep StatChanged and proxy transports
+	// strictly monotonic across same-second creates, edits, and deletes.
+	// dsMissSyncMu coordinates pub/sub refreshes with cooldown-gated read-miss
+	// refreshes so concurrent probes wait for in-flight invalidations.
+	dsSyncOriginOnce sync.Once
+	dsSyncOrigin     string
+	dsLastUpdatedAt  atomic.Int64
+	dsPubsubGen      atomic.Uint64
+	dsMissSyncMu     sync.Mutex
+	dsLastMissGen    uint64
+	dsLastMissSync   time.Time
 }
 
 // TargetDeleteCheckFunc 删除机器前的前置校验，返回不满足删除条件的机器及原因（ident -> 错误信息）。
@@ -150,7 +167,6 @@ func New(httpConfig httpx.Config, center cconf.Center, alert aconf.Alert, ibex c
 		HeartbeatHook:         func(ident string) map[string]interface{} { return nil },
 		AlertRuleModifyHook:   func(ar *models.AlertRule) {},
 		streamBus:             aiagent.NewStreamBus(redis),
-		pubsubBus:             storage.NewPubsubBus(redis),
 		llmClientCache:        llm.NewClientCache(),
 		TargetDeleteHook:      func(tx *gorm.DB, idents []string, force bool) error { return nil },
 		TargetDeleteCheck:     func(idents []string) map[string]string { return nil },
@@ -196,7 +212,23 @@ func New(httpConfig httpx.Config, center cconf.Center, alert aconf.Alert, ibex c
 	// Reap stale http_fetch(save_to_file=true) temp files (startup sweep + hourly).
 	go aitools.StartFetchTempReaper()
 
+	// Subscribe to cross-replica datasource change notifications so newly saved,
+	// edited, toggled, or deleted datasources take effect immediately on peer
+	// center pods without waiting for the 9s / 1s polling loops.
+	if !isNilRedis(redis) {
+		rt.pubsubBus = storage.NewPubsubBus(redis)
+		rt.startDatasourceSyncSubscriber(rt.datasourceSyncContext())
+	}
+
 	return rt
+}
+
+func isNilRedis(rds storage.Redis) bool {
+	if rds == nil {
+		return true
+	}
+	v := reflect.ValueOf(rds)
+	return v.Kind() == reflect.Ptr && v.IsNil()
 }
 
 func stat() gin.HandlerFunc {

@@ -19,6 +19,7 @@ import (
 	"github.com/ccfos/nightingale/v6/models"
 	"github.com/ccfos/nightingale/v6/pkg/ginx"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/toolkits/pkg/i18n"
 	"github.com/toolkits/pkg/logger"
 )
@@ -386,8 +387,10 @@ func (rt *Router) datasourceUpsert(c *gin.Context) {
 			Render(c, nil, "name already exists")
 			return
 		}
+		req.UpdatedAt = rt.nextDatasourceUpdatedAt()
 		err = req.Add(rt.Ctx)
 	} else {
+		req.UpdatedAt = rt.nextDatasourceUpdatedAt()
 		err = req.Update(rt.Ctx, "name", "identifier", "description", "cluster_name", "settings", "http", "auth", "updated_by", "updated_at", "is_default", "weight")
 	}
 
@@ -396,11 +399,11 @@ func (rt *Router) datasourceUpsert(c *gin.Context) {
 		return
 	}
 
-	// 主动刷新数据源缓存：保存结果页会立刻发起数据体检、用户也可能马上去探索器查询，
-	// 若等 9 秒的下一个同步周期，proxy 会因缓存里没有这条记录而报 "no such datasource"。
-	if syncErr := rt.DatasourceCache.SyncOnce(); syncErr != nil {
-		logger.Warningf("sync datasource cache after upsert failed: %v", syncErr)
-	}
+	// Refresh local DatasourceCache + PromClients synchronously and broadcast to
+	// peer center replicas before returning, so immediate follow-up health probes
+	// (/proxy/:id) and sentinel checks (/datasource/template-match) observe the
+	// committed configuration regardless of load-balancer routing.
+	rt.notifyDatasourceChanged()
 
 	// req.Add 经 gorm Create 回填自增 Id；前端保存结果页依赖 id 与 verification 建立上下文
 	Render(c, gin.H{
@@ -541,7 +544,11 @@ func (rt *Router) datasourceUpdataStatus(c *gin.Context) {
 	ginx.BindJSON(c, &req)
 	username := Username(c)
 	req.UpdatedBy = username
+	req.UpdatedAt = rt.nextDatasourceUpdatedAt()
 	err := req.Update(rt.Ctx, "status", "updated_by", "updated_at")
+	if err == nil {
+		rt.notifyDatasourceChanged()
+	}
 	Render(c, req, err)
 }
 
@@ -554,6 +561,9 @@ func (rt *Router) datasourceDel(c *gin.Context) {
 	var ids []int64
 	ginx.BindJSON(c, &ids)
 	err := models.DatasourceDel(rt.Ctx, ids)
+	if err == nil && len(ids) > 0 {
+		rt.notifyDatasourceChanged()
+	}
 	Render(c, nil, err)
 }
 
@@ -675,4 +685,183 @@ func getElasticsearchVersion(ds models.Datasource, timeout time.Duration) (strin
 		return "", lastErr
 	}
 	return "", fmt.Errorf("failed to get elasticsearch version")
+}
+
+const (
+	datasourceSyncChannel      = "n9e:datasource:changed"
+	datasourceMissSyncCooldown = 500 * time.Millisecond
+)
+
+func (rt *Router) datasourceSyncOrigin() string {
+	rt.dsSyncOriginOnce.Do(func() {
+		rt.dsSyncOrigin = uuid.NewString()
+	})
+	return rt.dsSyncOrigin
+}
+
+func (rt *Router) datasourceSyncContext() context.Context {
+	if rt != nil && rt.Ctx != nil && rt.Ctx.Ctx != nil {
+		return rt.Ctx.Ctx
+	}
+	return context.Background()
+}
+
+// nextDatasourceUpdatedAt returns a strictly monotonic Unix-second timestamp
+// for datasource creates and updates. Advancing past wall clock, cached
+// statistics, database max(updated_at), and this process's high-water mark
+// prevents second-granularity ABA collisions on (count(*), max(updated_at))
+// across same-second edits or delete+create pairs, and guarantees dsProxy's
+// per-(id, updated_at) HTTP transport cache always invalidates on config edits.
+func (rt *Router) nextDatasourceUpdatedAt() int64 {
+	candidate := time.Now().Unix()
+	if rt == nil {
+		return candidate
+	}
+	if rt.DatasourceCache != nil {
+		if _, cachedLast := rt.DatasourceCache.GetStat(); cachedLast >= candidate {
+			candidate = cachedLast + 1
+		}
+	}
+	if rt.Ctx != nil && rt.Ctx.IsCenter && rt.Ctx.DB != nil {
+		if stat, err := models.DatasourceStatistics(rt.Ctx); err == nil && stat != nil && stat.LastUpdated >= candidate {
+			candidate = stat.LastUpdated + 1
+		}
+	}
+	for {
+		prev := rt.dsLastUpdatedAt.Load()
+		next := candidate
+		if prev >= next {
+			next = prev + 1
+		}
+		if rt.dsLastUpdatedAt.CompareAndSwap(prev, next) {
+			return next
+		}
+	}
+}
+
+func (rt *Router) syncDatasourcesLocal() {
+	if rt == nil {
+		return
+	}
+	if rt.DatasourceCache != nil {
+		if err := rt.DatasourceCache.SyncOnce(); err != nil {
+			logger.Warningf("sync datasource cache failed: %v", err)
+		}
+	}
+	if rt.PromClients != nil {
+		rt.PromClients.SyncOnce()
+	}
+}
+
+func (rt *Router) applyPubsubDatasourceSync() {
+	if rt == nil {
+		return
+	}
+	rt.dsPubsubGen.Add(1)
+	rt.dsMissSyncMu.Lock()
+	defer rt.dsMissSyncMu.Unlock()
+
+	rt.syncDatasourcesLocal()
+	rt.dsLastMissGen = rt.dsPubsubGen.Load()
+}
+
+func (rt *Router) notifyDatasourceChanged() {
+	if rt == nil {
+		return
+	}
+	rt.syncDatasourcesLocal()
+	if isNilRedis(rt.Redis) || rt.pubsubBus == nil {
+		return
+	}
+	pubCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := rt.pubsubBus.Publish(pubCtx, datasourceSyncChannel, rt.datasourceSyncOrigin()); err != nil {
+		logger.Warningf("publish datasource change event failed: %v", err)
+	}
+}
+
+func (rt *Router) startDatasourceSyncSubscriber(ctx context.Context) {
+	if rt == nil || isNilRedis(rt.Redis) || rt.pubsubBus == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	origin := rt.datasourceSyncOrigin()
+	sub := rt.pubsubBus.Subscribe(ctx, datasourceSyncChannel)
+
+	// Wait briefly for the initial SUBSCRIBE ack using the long-lived ctx so
+	// go-redis does not latch a short-lived canceled context onto sub.cmd.
+	_, _ = sub.ReceiveTimeout(ctx, 2*time.Second)
+
+	go func() {
+		defer sub.Close()
+		ch := sub.Channel()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case msg, ok := <-ch:
+				if !ok {
+					return
+				}
+				if msg == nil || msg.Payload == origin {
+					continue
+				}
+				// Coalesce queued notifications that arrived before this sync pass starts.
+			drain:
+				for {
+					select {
+					case _, ok := <-ch:
+						if !ok {
+							if ctx.Err() == nil {
+								rt.applyPubsubDatasourceSync()
+							}
+							return
+						}
+					default:
+						break drain
+					}
+				}
+				if ctx.Err() == nil {
+					rt.applyPubsubDatasourceSync()
+				}
+			}
+		}
+	}()
+}
+
+// syncDatasourcesOnMiss performs a serialized, cooldown-rate-limited cache
+// refresh when a read path encounters an unknown datasource ID or an
+// uninitialized Prometheus client. Sharing dsMissSyncMu and dsPubsubGen with
+// applyPubsubDatasourceSync ensures requests arriving while a pub/sub refresh
+// is mid-flight wait for that refresh (or bypass a stale negative cooldown if a
+// pub/sub event arrived after dsLastMissSync), while invalid-ID floods with no
+// intervening pub/sub event remain rate-limited.
+func (rt *Router) syncDatasourcesOnMiss() {
+	if rt == nil {
+		return
+	}
+	rt.dsMissSyncMu.Lock()
+	defer rt.dsMissSyncMu.Unlock()
+
+	curGen := rt.dsPubsubGen.Load()
+	if curGen == rt.dsLastMissGen && !rt.dsLastMissSync.IsZero() && time.Since(rt.dsLastMissSync) < datasourceMissSyncCooldown {
+		return
+	}
+	rt.syncDatasourcesLocal()
+	rt.dsLastMissGen = curGen
+	rt.dsLastMissSync = time.Now()
+}
+
+func (rt *Router) getDatasourceById(dsId int64) *models.Datasource {
+	if rt == nil || rt.DatasourceCache == nil {
+		return nil
+	}
+	ds := rt.DatasourceCache.GetById(dsId)
+	if ds != nil {
+		return ds
+	}
+	rt.syncDatasourcesOnMiss()
+	return rt.DatasourceCache.GetById(dsId)
 }

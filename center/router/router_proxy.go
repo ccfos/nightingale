@@ -42,6 +42,9 @@ func (rt *Router) promBatchQueryRange(c *gin.Context) {
 	ginx.Dangerous(c.BindJSON(&f))
 	rt.checkBoardTokenDsPerm(c, f.DatasourceId)
 
+	if rt.PromClients != nil && rt.PromClients.IsNil(f.DatasourceId) {
+		rt.syncDatasourcesOnMiss()
+	}
 	lst, err := PromBatchQueryRange(c.Request.Context(), rt.PromClients, f)
 	ginx.NewRender(c).Data(lst, err)
 }
@@ -88,6 +91,9 @@ func (rt *Router) promBatchQueryInstant(c *gin.Context) {
 	ginx.Dangerous(c.BindJSON(&f))
 	rt.checkBoardTokenDsPerm(c, f.DatasourceId)
 
+	if rt.PromClients != nil && rt.PromClients.IsNil(f.DatasourceId) {
+		rt.syncDatasourcesOnMiss()
+	}
 	lst, err := PromBatchQueryInstant(c.Request.Context(), rt.PromClients, f)
 	ginx.NewRender(c).Data(lst, err)
 }
@@ -130,7 +136,7 @@ func (rt *Router) dsProxy(c *gin.Context) {
 		}
 	}
 
-	ds := rt.DatasourceCache.GetById(dsId)
+	ds := rt.getDatasourceById(dsId)
 
 	if ds == nil {
 		c.String(http.StatusBadRequest, "no such datasource")
@@ -319,7 +325,7 @@ type deleteDatasourceSeriesForm struct {
 func (rt *Router) deleteDatasourceSeries(c *gin.Context) {
 	var ddsf deleteDatasourceSeriesForm
 	ginx.BindJSON(c, &ddsf)
-	ds := rt.DatasourceCache.GetById(ddsf.DatasourceID)
+	ds := rt.getDatasourceById(ddsf.DatasourceID)
 
 	if ds == nil {
 		ginx.Bomb(http.StatusBadRequest, "no such datasource")
