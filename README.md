@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=badge-en"><img alt="Try the Nightingale live demo" src="https://img.shields.io/badge/Live%20Demo-play.n9e.io-6C53FF" /></a>
   <a href="https://github.com/ccfos/nightingale/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/ccfos/nightingale" /></a>
   <a href="https://pkg.go.dev/github.com/ccfos/nightingale/v6"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/ccfos/nightingale/v6.svg" /></a>
   <a href="https://coveralls.io/github/ccfos/nightingale?branch=main"><img alt="Coverage status" src="https://coveralls.io/repos/github/ccfos/nightingale/badge.svg?branch=main" /></a>
@@ -20,6 +21,7 @@
 </p>
 
 <p align="center">
+  <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=en">Live demo</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="https://n9e.github.io/docs">Documentation</a> ·
   <a href="https://n9e.github.io/download">Download</a> ·
@@ -42,6 +44,8 @@ Nightingale brings alert rules, event processing, and notification routing into 
 - **Understand what happened to an alert.** Inspect rule evaluation records, historical events, and notification results to trace a query through to delivery.
 
 ## Quick start
+
+Want to explore a running instance before installing anything? Open the **[public live demo](https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=quickstart-en)** — pre-loaded with live hosts, firing alerts, PromQL and log queries, and the built-in AI assistant (no sign-in required).
 
 With Git and Docker Compose installed, start the included evaluation stack:
 

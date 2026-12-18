@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=badge-ru"><img alt="Открыть онлайн-демо Nightingale" src="https://img.shields.io/badge/Live%20Demo-play.n9e.io-6C53FF" /></a>
   <a href="https://github.com/ccfos/nightingale/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/ccfos/nightingale" /></a>
   <a href="https://pkg.go.dev/github.com/ccfos/nightingale/v6"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/ccfos/nightingale/v6.svg" /></a>
   <a href="https://coveralls.io/github/ccfos/nightingale?branch=main"><img alt="Coverage status" src="https://coveralls.io/repos/github/ccfos/nightingale/badge.svg?branch=main" /></a>
@@ -20,6 +21,7 @@
 </p>
 
 <p align="center">
+  <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=ru">Онлайн-демо</a> ·
   <a href="#быстрый-старт">Быстрый старт</a> ·
   <a href="https://n9e.github.io/docs">Документация</a> ·
   <a href="https://n9e.github.io/download">Загрузка</a> ·
@@ -42,6 +44,8 @@ Nightingale объединяет правила алертинга, обрабо
 - **Узнайте, что произошло с алертом.** Изучайте записи вычисления правил, историю событий и результаты отправки уведомлений, чтобы проследить путь от запроса до доставки.
 
 ## Быстрый старт
+
+Хотите сначала посмотреть работающий стенд без установки? Откройте **[публичное онлайн-демо](https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=quickstart-ru)** — в нём уже доступны живые хосты, активные алерты, запросы PromQL и логов, а также встроенный ИИ-агент (вход выполняется автоматически).
 
 Если у вас установлены Git и Docker Compose, запустите входящий в репозиторий стенд для ознакомления:
 

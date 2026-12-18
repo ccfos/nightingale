@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=badge-ja"><img alt="Nightingale ライブデモを試す" src="https://img.shields.io/badge/Live%20Demo-play.n9e.io-6C53FF" /></a>
   <a href="https://github.com/ccfos/nightingale/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/ccfos/nightingale" /></a>
   <a href="https://pkg.go.dev/github.com/ccfos/nightingale/v6"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/ccfos/nightingale/v6.svg" /></a>
   <a href="https://coveralls.io/github/ccfos/nightingale?branch=main"><img alt="Coverage status" src="https://coveralls.io/repos/github/ccfos/nightingale/badge.svg?branch=main" /></a>
@@ -20,6 +21,7 @@
 </p>
 
 <p align="center">
+  <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=ja">ライブデモ</a> ·
   <a href="#クイックスタート">クイックスタート</a> ·
   <a href="https://n9e.github.io/docs">ドキュメント</a> ·
   <a href="https://n9e.github.io/download">ダウンロード</a> ·
@@ -42,6 +44,8 @@ Nightingale は、アラートルール、イベント処理、通知のルー�
 - **アラートに何が起きたかを把握できます。** ルールの評価記録、過去のイベント、通知の結果を確認して、クエリから配信までを追跡できます。
 
 ## クイックスタート
+
+インストール前に動作中の環境を試したい場合は、**[公開ライブデモ](https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=quickstart-ja)**を開いてください。稼働中のホスト、発火中のアラート、PromQL・ログ検索、内蔵 AI アシスタントをログイン不要ですぐに体験できます。
 
 Git と Docker Compose がインストールされていれば、同梱の評価用スタックを起動できます。
 
