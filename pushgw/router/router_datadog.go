@@ -261,7 +261,7 @@ func (r *Router) datadogSeries(c *gin.Context) {
 				r.AppendLabels(pt, target, r.BusiGroupCache)
 			}
 
-			pstat.CounterSampleReceivedByIdent.WithLabelValues(ident).Inc()
+			pstat.CounterSampleReceivedByIdent.Inc(ident)
 		}
 
 		err = r.ForwardToQueue(c.ClientIP(), queueid, pt)

@@ -22,12 +22,12 @@ var (
 		Help:      "Number of drop sample.",
 	})
 
-	CounterSampleReceivedByIdent = prometheus.NewCounterVec(prometheus.CounterOpts{
+	CounterSampleReceivedByIdent = NewIdentSampleCounter(prometheus.CounterOpts{
 		Namespace: namespace,
 		Subsystem: subsystem,
 		Name:      "sample_received_by_ident",
-		Help:      "Number of sample push by ident.",
-	}, []string{"host_ident"})
+		Help:      "Number of sample push by ident. Only idents over Pushgw.IdentStatsThreshold samples per minute are exposed.",
+	}, "host_ident")
 
 	RequestDuration = prometheus.NewHistogramVec(
 		prometheus.HistogramOpts{
