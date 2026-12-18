@@ -31,6 +31,8 @@
   <img alt="ccfos/nightingale MCP server" src="https://glama.ai/mcp/servers/ccfos/nightingale/badges/score.svg"/></a>
 </p>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-ccfos-nightingale-a9efcea1/badge.svg)](https://www.tensorblock.co/mcp/servers/github-ccfos-nightingale-a9efcea1)
+
 <img referrerpolicy="no-referrer-when-downgrade" src="https://play.n9e.io/stats/p/qD3jn0con" alt="" />
 
 <p align="center">
