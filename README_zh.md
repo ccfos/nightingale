@@ -66,11 +66,13 @@
 
 需要值班排班、告警认领或超时升级时，可以用内置通知媒介[把夜莺告警接入 Flashduty](https://n9e.io/zh/docs/notifications/flashduty?from=nightingale-readme)。
 
-对于个别边缘机房，如果和中心夜莺服务端网络链路不好，希望提升告警可用性，夜莺也提供边缘机房告警引擎下沉部署模式，这个模式下，即便边缘和中心端网络割裂，告警功能也不受影响。
+多机房部署时，可以在中心统一管理规则，在链路不稳定的机房部署 `n9e-edge`。与中心断开后，运行中的边缘引擎继续用最后同步的规则查询本地 Prometheus。通知能否送达取决于机房能否直达接收端。
 
 ![边缘部署模式](doc/img/readme/20240222102119.png)
 
-> 上图中，机房A和中心机房的网络链路很好，所以直接由中心端的夜莺进程做告警引擎，机房B和中心机房的网络链路不好，所以在机房B部署了 `n9e-edge` 做告警引擎，对机房B的数据源做告警判定。
+图中机房 A 由中心直接判定，机房 B 由本地的 `n9e-edge` 判定。具体配置见[多机房 Prometheus 部署指南](https://n9e.io/zh/docs/install/edge?utm_source=github.com&utm_medium=referral&utm_campaign=edge_partition&utm_content=readme_zh_guide)。
+
+如果两个机房都部署边缘引擎，断开其中一个与中心的连接，再修改告警阈值，哪边会先用上新规则？[查看两机房断网实测、查询日志和复现脚本](https://n9e.io/zh/docs/operations/edge-partition?utm_source=github.com&utm_medium=referral&utm_campaign=edge_partition&utm_content=readme_zh_lab#lab)。
 
 ## MCP Server
 

@@ -37,6 +37,8 @@ Nightingale brings alert rules, event processing, and notification routing into 
 
 ![Nightingale queries Prometheus, VictoriaMetrics, Elasticsearch, Loki, ClickHouse, and PostgreSQL, evaluates alert rules, processes events, and routes notifications to Flashduty, Slack, PagerDuty, Discord, Email, Telegram, and Jira. The engine includes an AI agent and MCP server.](doc/img/readme/architecture-overseas.svg)
 
+For multiple sites, manage rules centrally and run `n9e-edge` next to each Prometheus. During a network partition, a running edge keeps evaluating its last synced rules and can notify receivers it can still reach. See the [multi-site deployment guide](https://n9e.io/docs/install/edge?utm_source=github.com&utm_medium=referral&utm_campaign=edge_partition&utm_content=readme_en_guide) and the [two-site partition test with query logs and webhook receipts](https://n9e.io/blog/prometheus-edge-network-partition?utm_source=github.com&utm_medium=referral&utm_campaign=edge_partition&utm_content=readme_en_lab).
+
 ## Why Nightingale?
 
 - **Give teams ownership of their alerts.** Organize rules into business groups, assign team permissions, and manage rules and notification settings through the UI and API.
