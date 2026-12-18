@@ -52,7 +52,7 @@
 > - 💡夜莺服务端已内置 MCP Server：n9e 进程自身在 `/mcp` 暴露 [MCP](https://modelcontextprotocol.io/) 端点，无需额外部署任何进程，AI 助手即可用自然语言查数据、管告警，详见下文 [MCP Server](#mcp-server) 章节。
 > - 夜莺监控项目，最初由滴滴开发和开源，并于 2022 年 5 月 11 日，捐赠予中国计算机学会开源发展技术委员会（CCF ODTC），为 CCF ODTC 成立后接受捐赠的第一个开源项目。
 
-![](https://n9e.github.io/img/global/arch-bg.png)
+![](https://n9e.io/img/global/arch-bg.png)
 
 ## 夜莺的工作逻辑
 
