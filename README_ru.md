@@ -23,8 +23,8 @@
 <p align="center">
   <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=ru">Онлайн-демо</a> ·
   <a href="#быстрый-старт">Быстрый старт</a> ·
-  <a href="https://n9e.github.io/docs">Документация</a> ·
-  <a href="https://n9e.github.io/download">Загрузка</a> ·
+  <a href="https://n9e.io/docs">Документация</a> ·
+  <a href="https://n9e.io/download">Загрузка</a> ·
   <a href="https://github.com/ccfos/nightingale/releases">Релизы</a> ·
   <a href="#сообщество">Сообщество</a>
 </p>
@@ -168,7 +168,7 @@ cp mcp.json ~/.cursor/plugins/local/nightingale/
 
 Для продакшена зафиксируйте версию релиза, настройте учётные данные и TLS, делайте резервные копии базы метаданных и отслеживайте сбои вычисления правил и отправки уведомлений. Несколько экземпляров Nightingale используют общую базу метаданных и Redis; для развёртывания из нескольких экземпляров используйте внешнее хранилище временных рядов. Встроенная TSDB хранит данные на локальном диске одного экземпляра.
 
-Дополнительные рекомендации и сведения о поддерживаемых версиях — в [документации](https://n9e.github.io/docs), [руководстве по установке](https://n9e.github.io/docs/install/overview), [примечаниях к релизам](https://github.com/ccfos/nightingale/releases) и [политике безопасности](SECURITY.md).
+Дополнительные рекомендации и сведения о поддерживаемых версиях — в [документации](https://n9e.io/docs), [руководстве по установке](https://n9e.io/docs/install/overview), [примечаниях к релизам](https://github.com/ccfos/nightingale/releases) и [политике безопасности](SECURITY.md).
 
 ## Часто задаваемые вопросы
 

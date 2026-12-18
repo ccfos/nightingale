@@ -23,8 +23,8 @@
 <p align="center">
   <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=en">Live demo</a> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="https://n9e.github.io/docs">Documentation</a> ·
-  <a href="https://n9e.github.io/download">Download</a> ·
+  <a href="https://n9e.io/docs">Documentation</a> ·
+  <a href="https://n9e.io/download">Download</a> ·
   <a href="https://github.com/ccfos/nightingale/releases">Releases</a> ·
   <a href="#community">Community</a>
 </p>
@@ -207,7 +207,7 @@ Manage alert rules by data source and business group:
 
 For production, pin a release, configure credentials and TLS, back up the metadata database, and monitor rule evaluation and notification failures. Multiple Nightingale instances share a metadata database and Redis; use external time-series storage for a multi-instance deployment. The embedded TSDB stores data on one instance's local disk.
 
-See the [documentation](https://n9e.github.io/docs), the [installation guide](https://n9e.github.io/docs/install/overview), [release notes](https://github.com/ccfos/nightingale/releases), and [security policy](SECURITY.md) for further guidance and supported versions.
+See the [documentation](https://n9e.io/docs), the [installation guide](https://n9e.io/docs/install/overview), [release notes](https://github.com/ccfos/nightingale/releases), and [security policy](SECURITY.md) for further guidance and supported versions.
 
 ## FAQ
 

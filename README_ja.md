@@ -23,8 +23,8 @@
 <p align="center">
   <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=ja">ライブデモ</a> ·
   <a href="#クイックスタート">クイックスタート</a> ·
-  <a href="https://n9e.github.io/docs">ドキュメント</a> ·
-  <a href="https://n9e.github.io/download">ダウンロード</a> ·
+  <a href="https://n9e.io/docs">ドキュメント</a> ·
+  <a href="https://n9e.io/download">ダウンロード</a> ·
   <a href="https://github.com/ccfos/nightingale/releases">リリース</a> ·
   <a href="#コミュニティ">コミュニティ</a>
 </p>
@@ -168,7 +168,7 @@ cp mcp.json ~/.cursor/plugins/local/nightingale/
 
 本番環境では、リリースを固定し、認証情報と TLS を設定し、メタデータのデータベースをバックアップし、ルールの評価と通知の失敗を監視してください。複数の Nightingale インスタンスは、メタデータのデータベースと Redis を共有します。複数インスタンスのデプロイには、外部の時系列ストレージを使ってください。組み込みの TSDB は、1 つのインスタンスのローカルディスクにデータを保存します。
 
-詳しいガイダンスとサポート対象のバージョンについては、[ドキュメント](https://n9e.github.io/docs)、[インストールガイド](https://n9e.github.io/docs/install/overview)、[リリースノート](https://github.com/ccfos/nightingale/releases)、[セキュリティポリシー](SECURITY.md)をご覧ください。
+詳しいガイダンスとサポート対象のバージョンについては、[ドキュメント](https://n9e.io/docs)、[インストールガイド](https://n9e.io/docs/install/overview)、[リリースノート](https://github.com/ccfos/nightingale/releases)、[セキュリティポリシー](SECURITY.md)をご覧ください。
 
 ## FAQ
 

@@ -31,7 +31,7 @@ const EVENT_EXAMPLE = `
     },
     "prom_for_duration": 60,
     "prom_eval_interval": 30,
-    "callbacks": ["https://n9e.github.io"],
+    "callbacks": ["https://n9e.io"],
     "notify_recovered": 1,
     "notify_channels": ["dingtalk"],
     "notify_groups": [],

@@ -243,7 +243,7 @@ EOF
 pack "$FE_STAGE" "$OUT/fe.tar.gz"
 
 # ---------------------------------------------------------------------------
-# docs — rendered Markdown pages of https://n9e.github.io (gh-pages branch)
+# docs — rendered Markdown pages of https://n9e.io (n9e.github.io gh-pages branch)
 # ---------------------------------------------------------------------------
 DOCS_STAGE="$WORK/docs"
 if [ -n "${DOCS_LOCAL:-}" ]; then
