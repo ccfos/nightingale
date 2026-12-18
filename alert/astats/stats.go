@@ -33,8 +33,8 @@ type Stats struct {
 	// CounterEvalLogQueryRejectTotal 持续增长说明查询并发闸在起作用：
 	// 要么有人在反复刷记录页，要么 MaxConcurrentQueries 配得太紧
 	CounterEvalLogQueryRejectTotal prometheus.Counter
-	// GaugeHeartbeatDuration 一轮心跳（上报 + 读取存活实例）的耗时。接近 30 秒的存活窗口时，
-	// 实例会彼此判定过期、哈希环失真，规则可能停摆，可对它配置告警
+	// GaugeHeartbeatDuration is the duration of the last heartbeat round (report and read of alive
+	// instances). Near the 30s active window, instances see each other as expired and rules may stop.
 	GaugeHeartbeatDuration prometheus.Gauge
 }
 

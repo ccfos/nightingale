@@ -77,9 +77,9 @@ func engineRowClock(t *testing.T, db *gorm.DB, instance string, dsId int64) []in
 	return clocks
 }
 
-// TestHeartbeatBatchReportAndRings 锁定批量心跳的行为与逐个数据源时一致：
-// 首轮补齐本实例的行、之后只刷新 clock 不重复插入，不续活已不归本集群的数据源上的旧行，
-// 存活实例按数据源和引擎集群分别进哈希环，过期实例不进。
+// TestHeartbeatBatchReportAndRings checks that batched heartbeats behave like per-datasource ones: the
+// first round inserts the rows of self and later rounds only refresh clock, the row of a datasource now
+// owned by another engine cluster is not refreshed, and expired peers stay out of the rings.
 func TestHeartbeatBatchReportAndRings(t *testing.T) {
 	n, db := newHeartbeatTestNaming(t)
 	now := time.Now().Unix()
@@ -87,7 +87,7 @@ func TestHeartbeatBatchReportAndRings(t *testing.T) {
 
 	addEngineRows(t, db, hbTestPeer, hbTestEngine, now, 1, 2, HostDatasource)
 	addEngineRows(t, db, hbTestDead, hbTestEngine, stale, 1, 2, HostDatasource)
-	// 数据源 3 已划给别的引擎集群，本实例在它上面的旧行不能被续活
+	// Datasource 3 belongs to another engine cluster: the old row of self on it must not be refreshed.
 	addEngineRows(t, db, hbTestSelf, hbTestEngine, stale, 3)
 
 	require.NoError(t, n.heartbeat())
@@ -106,8 +106,9 @@ func TestHeartbeatBatchReportAndRings(t *testing.T) {
 	require.Equal(t, want, DatasourceHashRing.Members(hbTestEngine))
 }
 
-// TestHeartbeatKeepsSelfWhenReadBackStale 模拟库慢到读回的心跳已超出存活窗口：
-// 本轮上报成功的实例必须留在哈希环里，否则所有实例的环都不含自己，规则全部停摆。
+// TestHeartbeatKeepsSelfWhenReadBackStale simulates a database so slow that heartbeats read back outside
+// the active window: self, having reported in this round, must stay in its rings, otherwise no instance
+// finds itself in a ring and the rules stop everywhere.
 func TestHeartbeatKeepsSelfWhenReadBackStale(t *testing.T) {
 	n, db := newHeartbeatTestNaming(t)
 	now := time.Now().Unix()
@@ -115,7 +116,8 @@ func TestHeartbeatKeepsSelfWhenReadBackStale(t *testing.T) {
 	addEngineRows(t, db, hbTestPeer, hbTestEngine, now, 1, 2, HostDatasource)
 	addEngineRows(t, db, hbTestSelf, hbTestEngine, now, 1, 2, HostDatasource)
 
-	// 心跳写完后把本实例的 clock 拨回窗口之外，相当于写和读之间隔了一分钟
+	// Age the clock of self past the window right after the heartbeat UPDATE, as if a minute passed
+	// between the write and the read.
 	require.NoError(t, db.Callback().Update().After("gorm:update").Register("hb_test:age_self", func(tx *gorm.DB) {
 		tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE alerting_engines SET clock = clock - 60 WHERE instance = ?", hbTestSelf)
 	}))

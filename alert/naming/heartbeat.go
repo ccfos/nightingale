@@ -78,10 +78,11 @@ func (n *Naming) loopHeartbeat() {
 	}
 }
 
-// activeWindowSec 存活窗口：clock 在这么多秒以内的实例视为存活
+// activeWindowSec is how recent, in seconds, a heartbeat must be for its instance to count as alive.
 const activeWindowSec = 30
 
-// slowHeartbeat 一轮心跳超过它就打告警日志：再慢下去，实例读到的彼此心跳会超出存活窗口
+// A round slower than slowHeartbeat is logged: much slower and the heartbeats instances read back
+// of each other fall outside the active window.
 const slowHeartbeat = activeWindowSec * time.Second / 3
 
 func (n *Naming) heartbeat() error {
@@ -100,8 +101,8 @@ func (n *Naming) heartbeat() error {
 		return err
 	}
 
-	// 没有关联数据源时上报 datasource_id=0，实例仍会出现在引擎列表里；
-	// HostDatasource 那一行供 host 告警的哈希环使用
+	// With no datasource, report datasource_id=0 so the instance still shows in the engine list.
+	// The HostDatasource row feeds the hash ring of host rules.
 	reportIds := make([]int64, 0, len(datasourceIds)+2)
 	reportIds = append(reportIds, datasourceIds...)
 	if len(reportIds) == 0 {
@@ -171,8 +172,8 @@ func (n *Naming) heartbeat() error {
 	return nil
 }
 
-// reportHeartbeats 上报本实例在 datasourceIds 上的心跳，返回上报成功的数据源。
-// 中心直接批量写库；edge 仍逐个数据源调中心的心跳接口。
+// reportHeartbeats reports the heartbeat of this instance on datasourceIds and returns the ones
+// reported successfully. The center writes them in one batch; an edge calls the center per datasource.
 func (n *Naming) reportHeartbeats(datasourceIds []int64) map[int64]struct{} {
 	reported := make(map[int64]struct{}, len(datasourceIds))
 
@@ -201,9 +202,10 @@ func (n *Naming) reportHeartbeats(datasourceIds []int64) map[int64]struct{} {
 	return reported
 }
 
-// activeServersOf 返回各数据源与本引擎集群（host 告警）的存活实例，均已排序去重。
-// 查询失败的数据源不出现在 dsServers 里，hostOk 为 false 表示引擎集群的查询失败，调用方都保留原哈希环。
-// 中心一条 SQL 取回再分桶，edge 仍逐个调中心的接口。
+// activeServersOf returns the alive instances of each datasource and of this engine cluster (for host
+// rules), sorted and deduplicated. A datasource whose query failed is absent from dsServers, and hostOk
+// is false when the engine cluster query failed; the caller keeps the existing ring in both cases.
+// The center reads them all with one query; an edge calls the center per datasource.
 func (n *Naming) activeServersOf(datasourceIds []int64) (dsServers map[int64][]string, hostServers []string, hostOk bool) {
 	dsServers = make(map[int64][]string, len(datasourceIds))
 
@@ -251,9 +253,11 @@ func (n *Naming) activeServersOf(datasourceIds []int64) (dsServers map[int64][]s
 	return dsServers, sortedUnique(hostServers), true
 }
 
-// ensureSelf 把本实例并入存活列表，列表变化时返回 true。只对本轮已上报成功的哈希环调用：
-// 本实例此时必然存活，但库慢到读回的心跳已超出存活窗口时，各实例的哈希环都不含自己，
-// IsHit 全部为 false，这个数据源的规则会在所有实例上停掉。并入自己后，最坏情况是规则在多个实例上重复执行。
+// ensureSelf adds this instance to servers and reports whether it was missing. Call it only for the
+// rings this instance reported to in this round: the instance is alive, but when the database is so
+// slow that heartbeats read back outside the active window, no instance finds itself in the ring, IsHit
+// is false everywhere and the rules of that ring stop on every instance. Keeping self in the ring trades
+// that for rules possibly running on more than one instance.
 func (n *Naming) ensureSelf(servers *[]string) bool {
 	self := n.heartbeatConfig.Endpoint
 	i, found := slices.BinarySearch(*servers, self)

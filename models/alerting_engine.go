@@ -141,9 +141,9 @@ func AlertingEngineGetsAlive(ctx *ctx.Context, aliveSince int64) ([]AlertingEngi
 	return arr, err
 }
 
-// AlertingEngineGetsAliveOfCluster 一次取回引擎集群 cluster 的心跳行，以及数据源 datasourceIds
-// 上的心跳行（不限引擎集群），只取 clock > aliveSince 的。naming 用它替掉逐个数据源查存活实例，
-// 两类行的筛选条件分别与 ActiveServersByEngineName、ActiveServers 一致。
+// AlertingEngineGetsAliveOfCluster returns the rows with clock > aliveSince of the engine cluster cluster,
+// plus those of datasourceIds whatever their engine cluster. The two sets use the same filters as
+// ActiveServersByEngineName and ActiveServers.
 func AlertingEngineGetsAliveOfCluster(ctx *ctx.Context, aliveSince int64, cluster string, datasourceIds []int64) ([]AlertingEngines, error) {
 	session := DB(ctx).Model(new(AlertingEngines)).Select("instance", "engine_cluster", "datasource_id")
 	if len(datasourceIds) == 0 {
@@ -157,16 +157,15 @@ func AlertingEngineGetsAliveOfCluster(ctx *ctx.Context, aliveSince int64, cluste
 	return arr, err
 }
 
-// AlertingEngineHeartbeatBatch 在中心侧一次上报实例 instance 在多个数据源上的心跳，只供中心调用；
-// edge 仍逐个数据源走 AlertingEngineHeartbeatWithCluster 的 HTTP 接口。
+// AlertingEngineHeartbeatBatch refreshes the heartbeat of instance on all datasourceIds and inserts the
+// missing rows. Center only; an edge reports through AlertingEngineHeartbeatWithCluster.
 //
-// 逐个数据源 COUNT + UPDATE 时，一轮心跳的 SQL 条数随数据源数线性增长。库一变慢（例如 OceanBase
-// 上高频更新的小表堆积 MVCC 历史版本，单条查询涨到几百毫秒），一轮耗时就会超过 30 秒的存活窗口，
-// 实例彼此判定过期，规则停摆。这里改为一次查出已有的行、一条 UPDATE 刷新 clock、缺的行批量插入，
-// SQL 条数与数据源数无关。
+// The number of statements does not grow with the number of datasources: on a slow alerting_engines
+// table, one statement or two per datasource push a round with many datasources past the active window.
 //
-// UPDATE 必须带 datasource_id in：只按 instance + engine_cluster 更新，会把已经不归本集群的数据源的
-// 旧行一直续活，接手该数据源的集群会把本实例算进哈希环，落到本实例上的规则就没人执行了。
+// The UPDATE must filter on datasource_id: by instance and engine_cluster alone it would keep alive the
+// rows of a datasource moved to another engine cluster, which would then put this instance into its
+// ring, and the rules hashed to this instance would run nowhere.
 func AlertingEngineHeartbeatBatch(ctx *ctx.Context, instance, cluster string, datasourceIds []int64) error {
 	if len(datasourceIds) == 0 {
 		return nil
