@@ -315,7 +315,7 @@ CREATE TABLE alert_rule (
     recover_duration int not null default 0 ,
     callbacks varchar(255) not null default '' ,
     runbook_url varchar(255),
-    append_tags varchar(255) not null default '' ,
+    append_tags varchar(1024) not null default '' ,
     annotations text not null ,
     extra_config text not null ,
     create_at bigint not null default 0,

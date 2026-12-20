@@ -32,6 +32,9 @@ func (a *Agent) executeNative(ctx context.Context, req *AgentRequest, rc *runCtx
 	if err != nil {
 		return &AgentResponse{Error: fmt.Sprintf("failed to build user message: %v", err)}
 	}
+	// The current time rides on the user message, not the system prompt: the
+	// system prompt heads the cache prefix of every request (see BuildEnvSection).
+	userMessage = llm.CurrentTimeNote(time.Now()) + "\n\n" + userMessage
 
 	systemPrompt := a.buildNativeSystemPrompt(rc) + pageActionSystemPrompt(req.PageActions)
 
@@ -41,7 +44,8 @@ func (a *Agent) executeNative(ctx context.Context, req *AgentRequest, rc *runCtx
 	if len(req.History) > 0 {
 		messages = append(messages, projectHistory(req.History, a.cfg.HistoryBudgetBytes)...)
 	}
-	messages = append(messages, ChatMessage{Role: "user", Content: userMessage})
+	userTurn := ChatMessage{Role: "user", Content: userMessage}
+	messages = append(messages, userTurn)
 
 	requestID := ""
 	if req.Metadata != nil {
@@ -53,10 +57,10 @@ func (a *Agent) executeNative(ctx context.Context, req *AgentRequest, rc *runCtx
 
 	tools := append([]AgentTool(nil), rc.tools...)
 	if len(req.PageActions) > 0 {
-		tools = appendToolIfAbsent(tools, pageActionTool(req.PageActions))
+		tools = appendToolIfAbsent(tools, pageActionTool())
 	}
 
-	return a.runNativeLoop(ctx, req, messages, buildNativeToolDefs(tools), &ToolLoopConfig{
+	config := &ToolLoopConfig{
 		MaxIterations:        a.maxIterationsForSkills(rc),
 		TimeoutMessage:       "agent execution timeout",
 		LogPrefix:            "AI Agent(native)",
@@ -65,7 +69,14 @@ func (a *Agent) executeNative(ctx context.Context, req *AgentRequest, rc *runCtx
 		RequestID:            requestID,
 		ExtractPartialResult: true,
 		EmitTranscript:       true, // 顶层 chat：本轮 transcript 持久化以供下一轮回放
-	})
+	}
+	// The user message opens this turn's transcript, exactly as sent. The
+	// caller persists it in place of its own copy of the query, so the next turn
+	// replays the same bytes and the provider cache prefix survives the turn
+	// boundary.
+	emitTranscript(config, userTurn)
+
+	return a.runNativeLoop(ctx, req, messages, buildNativeToolDefs(tools), config)
 }
 
 // runNativeLoop 原生 function-calling 循环：调 LLM（带 tools）→ 无 tool_calls
@@ -223,6 +234,9 @@ func (a *Agent) runNativeLoop(ctx context.Context, req *AgentRequest, messages [
 					var added []string
 					config.Tools, added = a.injectSkillTools(config.Tools, name)
 					if len(added) > 0 {
+						// Same order as the next turn rebuilds it (page_action
+						// last), so the tool list does not change again there.
+						config.Tools = keepPageActionLast(config.Tools)
 						toolDefs = buildNativeToolDefs(config.Tools)
 						observation += "\n\n(已随技能启用工具: " + strings.Join(added, ", ") + ")"
 					}
@@ -279,6 +293,7 @@ type nativeLLMResult struct {
 	Reasoning      string              // OpenAI 兼容端点的推理文本，本回合工具续轮回填
 	ReasoningField string              // 推理所用字段名，回填时沿用
 	FinishReason   string
+	Usage          *llm.Usage // nil when the provider reported none
 }
 
 // callLLMNative 以原生 tools 参数调用 LLM 并聚合单次调用的结果（正文、
@@ -310,6 +325,7 @@ func (a *Agent) callLLMNative(ctx context.Context, messages []ChatMessage, toolD
 			Reasoning:      genResp.ReasoningContent,
 			ReasoningField: genResp.ReasoningField,
 			FinishReason:   genResp.FinishReason,
+			Usage:          genResp.Usage,
 		}, err
 	}
 
@@ -352,6 +368,9 @@ func (a *Agent) callLLMNative(ctx context.Context, messages []ChatMessage, toolD
 		}
 		if chunk.FinishReason != "" {
 			out.FinishReason = chunk.FinishReason
+		}
+		if chunk.Usage != nil {
+			out.Usage = chunk.Usage
 		}
 		out.ToolCalls = append(out.ToolCalls, chunk.ToolCalls...)
 		if chunk.Done {

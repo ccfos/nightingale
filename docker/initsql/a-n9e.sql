@@ -284,7 +284,7 @@ CREATE TABLE `alert_rule` (
     `recover_duration` int not null default 0 comment 'unit: s',
     `callbacks` varchar(4096) not null default '' comment 'split by space: http://a.com/api/x http://a.com/api/y',
     `runbook_url` varchar(4096),
-    `append_tags` varchar(255) not null default '' comment 'split by space: service=n9e mod=api',
+    `append_tags` varchar(1024) not null default '' comment 'split by space: service=n9e mod=api',
     `annotations` text not null comment 'annotations',
     `extra_config` text,
     `notify_rule_ids` varchar(1024) DEFAULT '',

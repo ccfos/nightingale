@@ -40,14 +40,18 @@ func (c *Claude) Name() string {
 
 // Claude API request/response structures
 type claudeRequest struct {
-	Model       string          `json:"model"`
-	Messages    []claudeMessage `json:"messages"`
-	System      string          `json:"system,omitempty"`
-	MaxTokens   int             `json:"max_tokens"`
-	Temperature float64         `json:"temperature,omitempty"`
-	TopP        float64         `json:"top_p,omitempty"`
-	Stream      bool            `json:"stream,omitempty"`
-	Tools       []claudeTool    `json:"tools,omitempty"`
+	Model    string          `json:"model"`
+	Messages []claudeMessage `json:"messages"`
+	// System is sent in block form so that it can carry a cache breakpoint
+	// (see applyClaudeCacheBreakpoints). Anthropic-compatible endpoints that
+	// serve Claude Code (Kimi, GLM, DeepSeek, Bedrock gateways) accept this form,
+	// since that is what Claude Code sends.
+	System      []claudeSystemBlock `json:"system,omitempty"`
+	MaxTokens   int                 `json:"max_tokens"`
+	Temperature float64             `json:"temperature,omitempty"`
+	TopP        float64             `json:"top_p,omitempty"`
+	Stream      bool                `json:"stream,omitempty"`
+	Tools       []claudeTool        `json:"tools,omitempty"`
 
 	// extraBody 不出现在 JSON tag 里——由 MarshalJSON 平铺到顶层。
 	// Kimi（走 Claude provider）的 thinking:{type:disabled} 通过这里注入。
@@ -79,6 +83,20 @@ func (r claudeRequest) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
+// claudeCacheControl marks a prompt-cache breakpoint: the request prefix up to
+// and including the marked block is written to / read from Anthropic's cache.
+type claudeCacheControl struct {
+	Type string `json:"type"`
+}
+
+var ephemeralCache = &claudeCacheControl{Type: "ephemeral"}
+
+type claudeSystemBlock struct {
+	Type         string              `json:"type"`
+	Text         string              `json:"text"`
+	CacheControl *claudeCacheControl `json:"cache_control,omitempty"`
+}
+
 type claudeMessage struct {
 	Role    string               `json:"role"`
 	Content []claudeContentBlock `json:"content"`
@@ -98,6 +116,8 @@ type claudeContentBlock struct {
 	Thinking  string `json:"thinking,omitempty"`
 	Signature string `json:"signature,omitempty"`
 	Data      string `json:"data,omitempty"`
+
+	CacheControl *claudeCacheControl `json:"cache_control,omitempty"`
 }
 
 func (b claudeContentBlock) MarshalJSON() ([]byte, error) {
@@ -112,9 +132,54 @@ func (b claudeContentBlock) MarshalJSON() ([]byte, error) {
 }
 
 type claudeTool struct {
-	Name        string                 `json:"name"`
-	Description string                 `json:"description"`
-	InputSchema map[string]interface{} `json:"input_schema"`
+	Name         string                 `json:"name"`
+	Description  string                 `json:"description"`
+	InputSchema  map[string]interface{} `json:"input_schema"`
+	CacheControl *claudeCacheControl    `json:"cache_control,omitempty"`
+}
+
+// claudeUsage is the usage object of a response, of message_start.message and
+// of message_delta. input_tokens excludes the cached and cache-write parts.
+type claudeUsage struct {
+	InputTokens              int `json:"input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+}
+
+func (u *claudeUsage) toUsage() *Usage {
+	if u == nil {
+		return nil
+	}
+	prompt := u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
+	return &Usage{
+		PromptTokens:     prompt,
+		CompletionTokens: u.OutputTokens,
+		TotalTokens:      prompt + u.OutputTokens,
+		CachedTokens:     u.CacheReadInputTokens,
+		CacheWriteTokens: u.CacheCreationInputTokens,
+	}
+}
+
+// merge folds a later usage report into u. message_delta repeats the input
+// counters on newer API versions and omits them (zero) on older ones, so only
+// non-zero values overwrite.
+func (u *claudeUsage) merge(o *claudeUsage) {
+	if o == nil {
+		return
+	}
+	if o.InputTokens > 0 {
+		u.InputTokens = o.InputTokens
+	}
+	if o.OutputTokens > 0 {
+		u.OutputTokens = o.OutputTokens
+	}
+	if o.CacheCreationInputTokens > 0 {
+		u.CacheCreationInputTokens = o.CacheCreationInputTokens
+	}
+	if o.CacheReadInputTokens > 0 {
+		u.CacheReadInputTokens = o.CacheReadInputTokens
+	}
 }
 
 type claudeResponse struct {
@@ -125,11 +190,8 @@ type claudeResponse struct {
 	Model        string               `json:"model"`
 	StopReason   string               `json:"stop_reason"`
 	StopSequence string               `json:"stop_sequence,omitempty"`
-	Usage        *struct {
-		InputTokens  int `json:"input_tokens"`
-		OutputTokens int `json:"output_tokens"`
-	} `json:"usage,omitempty"`
-	Error *struct {
+	Usage        *claudeUsage         `json:"usage,omitempty"`
+	Error        *struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`
 	} `json:"error,omitempty"`
@@ -142,7 +204,7 @@ type claudeStreamEvent struct {
 	ContentBlock *claudeContentBlock `json:"content_block,omitempty"`
 	Delta        *claudeStreamDelta  `json:"delta,omitempty"`
 	Message      *claudeResponse     `json:"message,omitempty"`
-	Usage        *claudeStreamUsage  `json:"usage,omitempty"`
+	Usage        *claudeUsage        `json:"usage,omitempty"`
 	// Error 仅 type=error 事件：服务端的具体失败原因（限流/超长/超额等），
 	// 不解析就只剩一句没有信息量的 "stream error"。
 	Error *struct {
@@ -158,10 +220,6 @@ type claudeStreamDelta struct {
 	StopReason  string `json:"stop_reason,omitempty"`
 	Thinking    string `json:"thinking,omitempty"`  // thinking_delta 增量
 	Signature   string `json:"signature,omitempty"` // signature_delta（思考块收尾签名）
-}
-
-type claudeStreamUsage struct {
-	OutputTokens int `json:"output_tokens"`
 }
 
 func (c *Claude) Generate(ctx context.Context, req *GenerateRequest) (*GenerateResponse, error) {
@@ -223,6 +281,8 @@ func (c *Claude) streamResponse(ctx context.Context, resp *http.Response, ch cha
 	reader := bufio.NewReader(resp.Body)
 	var currentToolCall *ToolCall
 	var currentThinking *ThinkingBlock // 正在累积的扩展思考块（thinking/redacted_thinking）
+	var usage claudeUsage              // message_start 给输入侧计数，message_delta 补输出侧
+	sawUsage := false
 
 	for {
 		select {
@@ -255,6 +315,12 @@ func (c *Claude) streamResponse(ctx context.Context, resp *http.Response, ch cha
 		}
 
 		switch event.Type {
+		case "message_start":
+			if event.Message != nil && event.Message.Usage != nil {
+				usage.merge(event.Message.Usage)
+				sawUsage = true
+			}
+
 		case "content_block_start":
 			if event.ContentBlock != nil {
 				switch event.ContentBlock.Type {
@@ -312,6 +378,10 @@ func (c *Claude) streamResponse(ctx context.Context, resp *http.Response, ch cha
 			}
 
 		case "message_delta":
+			if event.Usage != nil {
+				usage.merge(event.Usage)
+				sawUsage = true
+			}
 			if event.Delta != nil && event.Delta.StopReason != "" {
 				ch <- StreamChunk{
 					FinishReason: event.Delta.StopReason,
@@ -319,7 +389,11 @@ func (c *Claude) streamResponse(ctx context.Context, resp *http.Response, ch cha
 			}
 
 		case "message_stop":
-			ch <- StreamChunk{Done: true}
+			done := StreamChunk{Done: true}
+			if sawUsage {
+				done.Usage = usage.toUsage()
+			}
+			ch <- done
 			return
 
 		case "error":
@@ -361,7 +435,9 @@ func (c *Claude) convertRequest(req *GenerateRequest) *claudeRequest {
 	// Extract system message and convert other messages
 	for _, msg := range req.Messages {
 		if msg.Role == RoleSystem {
-			claudeReq.System = msg.Content
+			if msg.Content != "" {
+				claudeReq.System = []claudeSystemBlock{{Type: "text", Text: msg.Content}}
+			}
 			continue
 		}
 
@@ -419,7 +495,53 @@ func (c *Claude) convertRequest(req *GenerateRequest) *claudeRequest {
 		})
 	}
 
+	applyClaudeCacheBreakpoints(claudeReq)
 	return claudeReq
+}
+
+// applyClaudeCacheBreakpoints marks the request's cache breakpoints. Anthropic
+// only caches at explicit breakpoints (at most 4), and the cache key of a
+// breakpoint is the exact request prefix up to it, in the order tools → system
+// → messages. The four used here, each covering what comes before it:
+//
+//  1. the last tool: tool definitions are the largest static part, and they
+//     stay shared when the system prompt differs (per-user skill catalog,
+//     page-declared actions);
+//  2. the system prompt;
+//  3. the last user message: the whole conversation so far, read back by the
+//     next tool-loop iteration and by the next user turn;
+//  4. the user message before it: exactly where the previous request put
+//     breakpoint 3, so the previous write is hit even when this iteration
+//     appended more than the 20 blocks Anthropic looks back from a breakpoint
+//     (parallel tool calls with thinking).
+//
+// Prefixes shorter than the model's minimum cacheable length are not cached;
+// that is silently ignored by the API, not an error.
+func applyClaudeCacheBreakpoints(req *claudeRequest) {
+	if n := len(req.Tools); n > 0 {
+		req.Tools[n-1].CacheControl = ephemeralCache
+	}
+	if n := len(req.System); n > 0 {
+		req.System[n-1].CacheControl = ephemeralCache
+	}
+	marked := 0
+	for i := len(req.Messages) - 1; i >= 0 && marked < 2; i-- {
+		if req.Messages[i].Role != RoleUser {
+			continue
+		}
+		blocks := req.Messages[i].Content
+		if len(blocks) == 0 {
+			continue
+		}
+		last := &blocks[len(blocks)-1]
+		// The API rejects cache_control on empty text blocks; thinking blocks
+		// never occur in user messages.
+		if last.Type == "text" && last.Text == "" {
+			continue
+		}
+		last.CacheControl = ephemeralCache
+		marked++
+	}
 }
 
 func (c *Claude) convertResponse(resp *claudeResponse) *GenerateResponse {
@@ -454,13 +576,7 @@ func (c *Claude) convertResponse(resp *claudeResponse) *GenerateResponse {
 
 	result.Content = strings.Join(textParts, "")
 
-	if resp.Usage != nil {
-		result.Usage = &Usage{
-			PromptTokens:     resp.Usage.InputTokens,
-			CompletionTokens: resp.Usage.OutputTokens,
-			TotalTokens:      resp.Usage.InputTokens + resp.Usage.OutputTokens,
-		}
-	}
+	result.Usage = resp.Usage.toUsage()
 
 	return result
 }

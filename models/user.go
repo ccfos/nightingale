@@ -33,6 +33,8 @@ const (
 	Wecom             = "wecom"
 	Feishu            = "feishu"
 	FeishuCard        = "feishucard"
+	FeishuApp         = "feishuapp"
+	FlashDuty         = "flashduty"
 	Discord           = "discord"
 	MattermostWebhook = "mattermostwebhook"
 	MattermostBot     = "mattermostbot"

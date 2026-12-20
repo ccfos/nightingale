@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=badge-ja"><img alt="Nightingale ライブデモを試す" src="https://img.shields.io/badge/Live%20Demo-play.n9e.io-6C53FF" /></a>
   <a href="https://github.com/ccfos/nightingale/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/ccfos/nightingale" /></a>
   <a href="https://pkg.go.dev/github.com/ccfos/nightingale/v6"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/ccfos/nightingale/v6.svg" /></a>
   <a href="https://coveralls.io/github/ccfos/nightingale?branch=main"><img alt="Coverage status" src="https://coveralls.io/repos/github/ccfos/nightingale/badge.svg?branch=main" /></a>
@@ -20,20 +21,21 @@
 </p>
 
 <p align="center">
+  <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=ja">ライブデモ</a> ·
   <a href="#クイックスタート">クイックスタート</a> ·
-  <a href="https://n9e.github.io/docs">ドキュメント</a> ·
-  <a href="https://n9e.github.io/download">ダウンロード</a> ·
+  <a href="https://n9e.io/docs">ドキュメント</a> ·
+  <a href="https://n9e.io/download">ダウンロード</a> ·
   <a href="https://github.com/ccfos/nightingale/releases">リリース</a> ·
   <a href="#コミュニティ">コミュニティ</a>
 </p>
 
-[English](README.md) | [中文](README_zh.md) | [日本語](README_ja.md)
+[English](README.md) | [中文](README_zh.md) | [日本語](README_ja.md) | [Русский](README_ru.md)
 
-Nightingale は、アラートルール、イベント処理、通知のルーティングを 1 か所にまとめます。Prometheus、VictoriaMetrics、Elasticsearch、Loki、ClickHouse など、すでに運用しているデータソースを接続し、Slack、PagerDuty、チームが使っている既存のツールにアラートを届けます。
+Nightingale は、アラートルール、イベント処理、通知のルーティングを 1 か所にまとめます。Prometheus、VictoriaMetrics、Elasticsearch、Loki、ClickHouse など、すでに運用しているデータソースを接続し、Slack、PagerDuty、Flashduty、チームが使っている既存のツールにアラートを届けます。
 
 **セルフホスト · Apache-2.0 · AI エージェント内蔵 · MCP サーバー**
 
-![Nightingale は Prometheus、VictoriaMetrics、Elasticsearch、Loki、ClickHouse、PostgreSQL にクエリを実行し、アラートルールを評価し、イベントを処理して、Slack、PagerDuty、Discord、Email、Telegram、Jira に通知をルーティングします。エンジンには AI エージェントと MCP サーバーが含まれています。](doc/img/readme/architecture-overseas.svg)
+![Nightingale は Prometheus、VictoriaMetrics、Elasticsearch、Loki、ClickHouse、PostgreSQL にクエリを実行し、アラートルールを評価し、イベントを処理して、Flashduty、Slack、PagerDuty、Discord、Email、Telegram、Jira に通知をルーティングします。エンジンには AI エージェントと MCP サーバーが含まれています。](doc/img/readme/architecture-overseas.svg)
 
 ## なぜ Nightingale なのか？
 
@@ -42,6 +44,8 @@ Nightingale は、アラートルール、イベント処理、通知のルー�
 - **アラートに何が起きたかを把握できます。** ルールの評価記録、過去のイベント、通知の結果を確認して、クエリから配信までを追跡できます。
 
 ## クイックスタート
+
+インストール前に動作中の環境を試したい場合は、**[公開ライブデモ](https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=quickstart-ja)**を開いてください。稼働中のホスト、発火中のアラート、PromQL・ログ検索、内蔵 AI アシスタントをログイン不要ですぐに体験できます。
 
 Git と Docker Compose がインストールされていれば、同梱の評価用スタックを起動できます。
 
@@ -80,7 +84,7 @@ Nightingale は、データソースにクエリを実行し、アラートの�
 | 再利用できるインテグレーション | 同梱のコレクター設定、アラートルール、ダッシュボードから始められます。有効にする前に、お使いの環境に合わせてクエリとしきい値を確認してください。 |
 | 分散評価 | ルールを複数のアラートエンジンに分散し、`n9e-edge` を使ってリモートのデータソースの近くでアラートを評価します。 |
 
-通知のインテグレーションには **Slack、PagerDuty、Discord、Email、Telegram、Mattermost、Jira、Jira Service Management** があり、独自の送信先には HTTP の Webhook とスクリプトを使えます。設定の詳細は、[ネイティブ通知チャネルのリファレンス](doc/api/notify-channel-native.md)をご覧ください。
+通知のインテグレーションには **Slack、PagerDuty、Flashduty、Discord、Email、Telegram、Mattermost、Jira、Jira Service Management** があり、独自の送信先には HTTP の Webhook とスクリプトを使えます。設定の詳細は、[ネイティブ通知チャネルのリファレンス](doc/api/notify-channel-native.md)をご覧ください。
 
 自動での対応には、[ibex](https://github.com/flashcatcloud/ibex) を接続すると、アラートの発火時にあらかじめ定義した修復スクリプトを実行できます。
 
@@ -164,7 +168,7 @@ cp mcp.json ~/.cursor/plugins/local/nightingale/
 
 本番環境では、リリースを固定し、認証情報と TLS を設定し、メタデータのデータベースをバックアップし、ルールの評価と通知の失敗を監視してください。複数の Nightingale インスタンスは、メタデータのデータベースと Redis を共有します。複数インスタンスのデプロイには、外部の時系列ストレージを使ってください。組み込みの TSDB は、1 つのインスタンスのローカルディスクにデータを保存します。
 
-詳しいガイダンスとサポート対象のバージョンについては、[ドキュメント](https://n9e.github.io/docs)、[インストールガイド](https://n9e.github.io/docs/install/overview)、[リリースノート](https://github.com/ccfos/nightingale/releases)、[セキュリティポリシー](SECURITY.md)をご覧ください。
+詳しいガイダンスとサポート対象のバージョンについては、[ドキュメント](https://n9e.io/docs)、[インストールガイド](https://n9e.io/docs/install/overview)、[リリースノート](https://github.com/ccfos/nightingale/releases)、[セキュリティポリシー](SECURITY.md)をご覧ください。
 
 ## FAQ
 
@@ -186,7 +190,7 @@ cp mcp.json ~/.cursor/plugins/local/nightingale/
 
 **Nightingale はオンコールのスケジュールとエスカレーションを提供していますか？**
 
-スケジュール、エスカレーションポリシー、インシデント対応には、PagerDuty などのオンコールのプラットフォームを接続してください。Nightingale は、ルールの評価、イベントの処理、通知のルーティングを担当します。
+スケジュール、エスカレーションポリシー、インシデント対応には、PagerDuty や Flashduty On-call を接続できます。Flashduty には Nightingale の組み込み通知チャネルから[テストアラートを送信できます（英語）](https://n9e.io/docs/notifications/flashduty?from=nightingale-readme)。
 
 ## コミュニティ
 

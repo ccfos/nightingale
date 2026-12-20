@@ -8,16 +8,27 @@ import (
 )
 
 // BuildEnvSection 构建环境信息段落
+//
+// It holds only values that never change while the process runs. The current
+// time used to be here, but the system prompt is the head of every request's
+// cache prefix (tools are rendered after it by most OpenAI-compatible chat
+// templates), so a per-second timestamp made every new question miss the cache
+// for the whole tool list. The time now goes into the user message, see
+// CurrentTimeNote.
 func BuildEnvSection() string {
-	now := time.Now()
 	var sb strings.Builder
 	sb.WriteString("## Environment\n\n")
 	sb.WriteString(fmt.Sprintf("- Platform: %s\n", runtime.GOOS))
-	sb.WriteString(fmt.Sprintf("- Date: %s\n", now.Format("2006-01-02")))
-	// 精确到秒+时区+Unix 秒：屏蔽规则等需要绝对 Unix 时间戳的场景，模型据此换算，
-	// 不必凭只有日期的信息瞎猜"此刻"。
-	sb.WriteString(fmt.Sprintf("- Now: %s (unix %d)\n", now.Format("2006-01-02T15:04:05Z07:00"), now.Unix()))
 	return sb.String()
+}
+
+// CurrentTimeNote renders the current time for the head of a user message:
+// second precision, zone and Unix seconds, so that tools taking absolute Unix
+// timestamps (alert mutes and the like) can be filled in without guessing.
+// The note is part of the message the conversation persists, so replaying it
+// on later turns keeps the request prefix byte-identical.
+func CurrentTimeNote(now time.Time) string {
+	return fmt.Sprintf("[Current time: %s (unix %d)]", now.Format(time.RFC3339), now.Unix())
 }
 
 // BuildSkillsSection 构建技能指导段落

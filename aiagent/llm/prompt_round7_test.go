@@ -3,7 +3,6 @@ package llm
 import (
 	"fmt"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -38,20 +37,20 @@ func TestBuildSkillsSection_FormatsLoadedSkills(t *testing.T) {
 	}
 }
 
-func TestBuildEnvSection_ProvidesConsistentDateAndUnixTime(t *testing.T) {
+func TestBuildEnvSection_HoldsNoTime(t *testing.T) {
 	got := BuildEnvSection()
 
-	lines := strings.Split(strings.TrimSpace(got), "\n")
-	require.Len(t, lines, 5)
-	require.Equal(t, "## Environment", lines[0])
-	require.Equal(t, "- Platform: "+runtime.GOOS, lines[2])
-	parts := strings.Fields(strings.TrimPrefix(lines[4], "- Now: "))
-	require.Len(t, parts, 3)
-	instant, err := time.Parse(time.RFC3339, parts[0])
-	require.NoError(t, err)
-	// Compare the two representations emitted by the function, avoiding a clock boundary assertion.
-	require.Equal(t, fmt.Sprintf("(unix %d)", instant.Unix()), strings.Join(parts[1:], " "))
-	require.Equal(t, "- Date: "+instant.Format("2006-01-02"), lines[3])
+	// The system prompt heads every request's cache prefix: nothing in it may
+	// change from one request to the next.
+	require.Equal(t, "## Environment\n\n- Platform: "+runtime.GOOS+"\n", got)
+}
+
+func TestCurrentTimeNote_ProvidesConsistentTimeAndUnixSeconds(t *testing.T) {
+	instant := time.Date(2026, 12, 5, 9, 30, 15, 0, time.FixedZone("CST", 8*3600))
+
+	got := CurrentTimeNote(instant)
+
+	require.Equal(t, fmt.Sprintf("[Current time: 2026-12-05T09:30:15+08:00 (unix %d)]", instant.Unix()), got)
 }
 
 func TestBuildToolDefinition_OnlyIncludesNonemptyRequiredFields(t *testing.T) {

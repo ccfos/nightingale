@@ -108,3 +108,20 @@ func TestDatasourceRedactSecretsURLSlices(t *testing.T) {
 	require.Equal(t, "http://es.example:9200", loaded.HTTPJson.Url)
 	require.Equal(t, []string{"http://es.example:9200"}, loaded.HTTPJson.Urls)
 }
+
+func TestDatasourceOfOtherEngine(t *testing.T) {
+	cases := []struct {
+		name, engine, cluster string
+		want                  bool
+	}{
+		{"same engine", "edge-b", "edge-b", false},
+		{"other engine", "edge-b", "edge-a", true},
+		{"datasource not associated", "edge-b", "", false},
+		{"engine name not configured", "", "edge-a", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, DatasourceOfOtherEngine(tc.engine, tc.cluster))
+		})
+	}
+}

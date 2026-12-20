@@ -345,6 +345,12 @@ func GetDatasourceIdsByEngineName(ctx *ctx.Context, engineName string) ([]int64,
 	return ids, err
 }
 
+// DatasourceOfOtherEngine 判断关联告警引擎集群为 clusterName 的数据源，是否属于 engineName 以外的引擎集群。
+// engineName 或 clusterName 为空时返回 false，保持未配置引擎名、未关联集群时的原有行为。
+func DatasourceOfOtherEngine(engineName, clusterName string) bool {
+	return engineName != "" && clusterName != "" && clusterName != engineName
+}
+
 func GetDatasourcesCountByName(ctx *ctx.Context, name string) (int64, error) {
 	session := DB(ctx).Model(&Datasource{})
 	if name != "" {

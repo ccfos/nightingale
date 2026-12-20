@@ -61,7 +61,7 @@ Mutes within the closed interval `[btime, etime]` (judged by the event trigger t
 | `etime` | int64 | End time, Unix seconds; not needed when `duration` is used (the tool computes it as `btime+duration`). **`etime > btime` is a hard validation** |
 | `periodic_mutes` | array | Leave empty `[]` |
 
-> Only fill in `btime`/`etime` yourself when the user gives **absolute start/end moments** (rather than "how long to mute"). The system prompt's `Now:` line already provides the current precise time and Unix seconds.
+> Only fill in `btime`/`etime` yourself when the user gives **absolute start/end moments** (rather than "how long to mute"). The `[Current time: …]` line at the top of the user message gives the current precise time and Unix seconds.
 
 ### Mode 2: Periodic mute (mute_time_type: 1)
 

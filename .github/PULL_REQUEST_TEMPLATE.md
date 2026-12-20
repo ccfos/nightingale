@@ -10,7 +10,8 @@ Read CONTRIBUTING.md first:
 - AI-assisted PRs are welcome, but you must disclose it below and you are still responsible for the evidence.
 - Keep it small and focused: with fewer than 3 merged PRs you can have 2 open PRs at a time, each up to 10 files / 500 changed lines
   (docs and tests not counted). Agree on anything larger in the issue first.
-- Only PRs that touch nothing but docs / tests / CI files are exempt, whatever type is ticked below.
+- Only PRs that touch nothing but docs / CI files are exempt, whatever type is ticked below. PRs that only add tests
+  need no screenshots, but with fewer than 3 merged PRs they still need a discussed issue and count as open PRs.
 -->
 
 **What type of PR is this?**

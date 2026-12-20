@@ -79,7 +79,7 @@ func Initialize(configDir string, cryptoKey string) (func(), error) {
 		notifyChannelCache := memsto.NewNotifyChannelCache(ctx, syncStats)
 		messageTemplateCache := memsto.NewMessageTemplateCache(ctx, syncStats)
 
-		promClients := prom.NewPromClient(ctx)
+		promClients := prom.NewPromClientOfEngine(ctx, config.Alert.Heartbeat.EngineName)
 
 		dispatch.InitRegisterQueryFunc(promClients)
 

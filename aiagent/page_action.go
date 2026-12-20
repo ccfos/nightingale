@@ -11,24 +11,23 @@ import (
 
 const pageActionToolName = "page_action"
 
-// pageActionTool exposes one fixed function to the model. The name is an enum
-// of the actions declared by the current page. The browser validates the
-// selected action's arguments when it executes the action.
-func pageActionTool(actions []models.AssistantPageAction) AgentTool {
-	names := make([]interface{}, 0, len(actions))
-	for _, action := range actions {
-		names = append(names, action.Name)
-	}
+// pageActionTool exposes one fixed function to the model. Its definition is
+// the same for every page: the declared action names are listed in the system
+// prompt (pageActionSystemPrompt), not as an enum here, so that pages with
+// different actions share one tool list and therefore one provider cache
+// prefix. resolvePageActionCall rejects a name the page did not declare, and
+// the browser validates the arguments when it executes the action.
+func pageActionTool() AgentTool {
 	return AgentTool{
 		Name:        pageActionToolName,
-		Description: "Ask the current browser page to run one declared action. Choose only a name provided by the page. After calling it, stop. This is an execution request; do not claim that the page completed it.",
+		Description: "Ask the current browser page to run one declared action. Choose only a name listed under \"Page actions\" in the system instructions. After calling it, stop. This is an execution request; do not claim that the page completed it.",
 		Type:        ToolTypeProcessor,
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
 				"name": map[string]interface{}{
-					"type": "string",
-					"enum": names,
+					"type":        "string",
+					"description": "Name of one action listed under \"Page actions\".",
 				},
 				"args": map[string]interface{}{
 					"type":        "object",
@@ -38,6 +37,25 @@ func pageActionTool(actions []models.AssistantPageAction) AgentTool {
 			"required": []string{"name"},
 		},
 	}
+}
+
+// keepPageActionLast moves page_action, when present, to the end of tools.
+// A turn appends page_action after its base tools; a skill loaded mid-turn
+// then appends more tools, and the next turn rebuilds the list as base tools,
+// tools of loaded skills, page_action. Keeping page_action last in the live
+// list gives both the same order, so the next turn does not see a changed
+// tool list.
+func keepPageActionLast(tools []AgentTool) []AgentTool {
+	for i, t := range tools {
+		if t.Name != pageActionToolName || i == len(tools)-1 {
+			continue
+		}
+		out := make([]AgentTool, 0, len(tools))
+		out = append(out, tools[:i]...)
+		out = append(out, tools[i+1:]...)
+		return append(out, t)
+	}
+	return tools
 }
 
 func resolvePageActionCall(actions []models.AssistantPageAction, callID, raw string) (*models.AssistantPageActionCall, error) {

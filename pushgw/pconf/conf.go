@@ -23,7 +23,7 @@ type Pushgw struct {
 	GetHeartbeatFromMetric bool // 是否从时序数据中提取机器心跳时间，默认 false
 	BusiGroupLabelKey      string
 	IdentMetrics           []string
-	IdentStatsThreshold    int
+	IdentStatsThreshold    int // only idents pushing more samples per minute than this are exposed in n9e_pushgw_sample_received_by_ident
 	IdentDropThreshold     int // 每分钟单个 ident 的样本数超过该阈值，则丢弃
 	WriteConcurrency       int
 

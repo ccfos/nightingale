@@ -33,6 +33,9 @@ type Stats struct {
 	// CounterEvalLogQueryRejectTotal 持续增长说明查询并发闸在起作用：
 	// 要么有人在反复刷记录页，要么 MaxConcurrentQueries 配得太紧
 	CounterEvalLogQueryRejectTotal prometheus.Counter
+	// GaugeHeartbeatDuration is the duration of the last heartbeat round (report and read of alive
+	// instances). Near the 30s active window, instances see each other as expired and rules may stop.
+	GaugeHeartbeatDuration prometheus.Gauge
 }
 
 func NewSyncStats() *Stats {
@@ -132,6 +135,13 @@ func NewSyncStats() *Stats {
 		Help:      "Number of heartbeat error.",
 	}, []string{})
 
+	GaugeHeartbeatDuration := prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace: namespace,
+		Subsystem: subsystem,
+		Name:      "heartbeat_duration_seconds",
+		Help:      "Duration of the last heartbeat round in seconds.",
+	})
+
 	GaugeQuerySeriesCount := prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: namespace,
 		Subsystem: subsystem,
@@ -215,6 +225,7 @@ func NewSyncStats() *Stats {
 		CounterVarFillingQuery,
 		CounterEvalLogDropTotal,
 		CounterEvalLogQueryRejectTotal,
+		GaugeHeartbeatDuration,
 	)
 
 	return &Stats{
@@ -240,5 +251,6 @@ func NewSyncStats() *Stats {
 		CounterEvalLogDropTotal:     CounterEvalLogDropTotal,
 
 		CounterEvalLogQueryRejectTotal: CounterEvalLogQueryRejectTotal,
+		GaugeHeartbeatDuration:         GaugeHeartbeatDuration,
 	}
 }

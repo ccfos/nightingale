@@ -130,16 +130,33 @@ type geminiResponse struct {
 			Probability string `json:"probability"`
 		} `json:"safetyRatings,omitempty"`
 	} `json:"candidates"`
-	UsageMetadata *struct {
-		PromptTokenCount     int `json:"promptTokenCount"`
-		CandidatesTokenCount int `json:"candidatesTokenCount"`
-		TotalTokenCount      int `json:"totalTokenCount"`
-	} `json:"usageMetadata,omitempty"`
-	Error *struct {
+	UsageMetadata *geminiUsage `json:"usageMetadata,omitempty"`
+	Error         *struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 		Status  string `json:"status"`
 	} `json:"error,omitempty"`
+}
+
+// geminiUsage is usageMetadata. cachedContentTokenCount is the part of
+// promptTokenCount served from implicit or explicit context caching.
+type geminiUsage struct {
+	PromptTokenCount        int `json:"promptTokenCount"`
+	CandidatesTokenCount    int `json:"candidatesTokenCount"`
+	TotalTokenCount         int `json:"totalTokenCount"`
+	CachedContentTokenCount int `json:"cachedContentTokenCount"`
+}
+
+func (u *geminiUsage) toUsage() *Usage {
+	if u == nil {
+		return nil
+	}
+	return &Usage{
+		PromptTokens:     u.PromptTokenCount,
+		CompletionTokens: u.CandidatesTokenCount,
+		TotalTokens:      u.TotalTokenCount,
+		CachedTokens:     u.CachedContentTokenCount,
+	}
 }
 
 func (g *Gemini) Generate(ctx context.Context, req *GenerateRequest) (*GenerateResponse, error) {
@@ -245,6 +262,8 @@ func (g *Gemini) streamResponse(ctx context.Context, resp *http.Response, ch cha
 			candidate := geminiResp.Candidates[0]
 			chunk := StreamChunk{
 				FinishReason: candidate.FinishReason,
+				// usageMetadata is cumulative on every chunk; consumers keep the last.
+				Usage: geminiResp.UsageMetadata.toUsage(),
 			}
 
 			for _, part := range candidate.Content.Parts {
@@ -271,6 +290,8 @@ func (g *Gemini) streamResponse(ctx context.Context, resp *http.Response, ch cha
 				ch <- StreamChunk{Done: true}
 				return
 			}
+		} else if geminiResp.UsageMetadata != nil {
+			ch <- StreamChunk{Usage: geminiResp.UsageMetadata.toUsage()}
 		}
 	}
 }
@@ -451,13 +472,7 @@ func (g *Gemini) convertResponse(resp *geminiResponse) *GenerateResponse {
 		result.Content = strings.Join(textParts, "")
 	}
 
-	if resp.UsageMetadata != nil {
-		result.Usage = &Usage{
-			PromptTokens:     resp.UsageMetadata.PromptTokenCount,
-			CompletionTokens: resp.UsageMetadata.CandidatesTokenCount,
-			TotalTokens:      resp.UsageMetadata.TotalTokenCount,
-		}
-	}
+	result.Usage = resp.UsageMetadata.toUsage()
 
 	return result
 }

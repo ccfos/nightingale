@@ -10,6 +10,7 @@ import (
 type PromClientMap struct {
 	sync.RWMutex
 	ctx           *ctx.Context
+	engineName    string
 	ReaderClients map[int64]prom.API
 	WriterClients map[int64]prom.WriterType
 }

@@ -2,12 +2,14 @@ package router
 
 import (
 	"net/http"
+	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/ccfos/nightingale/v6/models"
 	"github.com/ccfos/nightingale/v6/pkg/flashduty"
-	"github.com/ccfos/nightingale/v6/pkg/strx"
 	"github.com/ccfos/nightingale/v6/pkg/ginx"
+	"github.com/ccfos/nightingale/v6/pkg/strx"
 
 	"github.com/gin-gonic/gin"
 	"github.com/toolkits/pkg/logger"
@@ -69,7 +71,27 @@ func (rt *Router) userGroupGetsByService(c *gin.Context) {
 
 // user group member get by service
 func (rt *Router) userGroupMemberGetsByService(c *gin.Context) {
-	members, err := models.UserGroupMemberGetAll(rt.Ctx)
+	query, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		ginx.Bomb(http.StatusBadRequest, "invalid query parameters")
+	}
+
+	if !query.Has("user_id") {
+		members, err := models.UserGroupMemberGetAll(rt.Ctx)
+		ginx.NewRender(c).Data(members, err)
+		return
+	}
+
+	userId, err := strconv.ParseInt(query.Get("user_id"), 10, 64)
+	if err != nil || userId <= 0 {
+		ginx.Bomb(http.StatusBadRequest, "invalid user_id")
+	}
+
+	groupIds, err := models.MyGroupIds(rt.Ctx, userId)
+	members := make([]models.UserGroupMember, len(groupIds))
+	for i, groupId := range groupIds {
+		members[i] = models.UserGroupMember{GroupId: groupId, UserId: userId}
+	}
 	ginx.NewRender(c).Data(members, err)
 }
 

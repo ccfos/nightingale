@@ -3,6 +3,7 @@ package models_test
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/ccfos/nightingale/v6/models"
 )
@@ -296,5 +297,67 @@ func TestAlertRuleVerify_EffectiveTimeFormat(t *testing.T) {
 				t.Fatalf("expected no error, got: %v", err)
 			}
 		})
+	}
+}
+
+func TestAlertRuleVerify_AppendTagsLength(t *testing.T) {
+	limit := models.AlertRuleAppendTagsMaxLen
+	// Each event's tags follow the appended tags with ",,rulename=testrule".
+	room := limit - utf8.RuneCountInString(",,rulename=testrule")
+	tests := []struct {
+		name       string
+		ruleName   string // "testrule" when empty
+		appendTags string
+		wantErr    bool
+	}{
+		{"at the limit", "", "k=" + strings.Repeat("v", room-2), false},
+		{"one over the limit", "", "k=" + strings.Repeat("v", room-1), true},
+		{"counts characters, not bytes", "", "k=" + strings.Repeat("中", room-2), false},
+		{"multi-byte one over the limit", "", "k=" + strings.Repeat("中", room-1), true},
+		{"surrounding spaces are trimmed first", "", "  k=" + strings.Repeat("v", room-2) + "  ", false},
+		// The space between tags becomes ",," in the event, one character more.
+		{"separator counted as ,, at the limit", "", "a=1 k=" + strings.Repeat("v", room-7), false},
+		{"separator counted as ,, one over the limit", "", "a=1 k=" + strings.Repeat("v", room-6), true},
+		{"a longer rule name leaves less room", "testrule2", "k=" + strings.Repeat("v", room-2), true},
+		{"rule name alone is not counted without append tags", strings.Repeat("n", limit), "", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ruleName := tt.ruleName
+			if ruleName == "" {
+				ruleName = "testrule"
+			}
+			ar := &models.AlertRule{Name: ruleName, RuleConfig: `{}`, AppendTags: tt.appendTags}
+			err := ar.Verify()
+			if tt.wantErr {
+				if err != models.ErrAlertRuleAppendTagsTooLong {
+					t.Fatalf("expected append tags length error, got: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("expected no error, got: %v", err)
+			}
+		})
+	}
+}
+
+func TestAlertRuleUpdateColumn_RejectsInvalidAppendTags(t *testing.T) {
+	ar := &models.AlertRule{}
+	for _, tc := range []struct {
+		value   interface{}
+		wantErr string
+	}{
+		{"team", "AppendTags(team) invalid"},
+		// strings.Fields splits on the full-width space, leaving "team" without "="
+		{"env=prod\u3000team", "AppendTags(team) invalid"},
+		{"env=prod env=dev", "AppendTags has duplicate key: env"},
+		{"[]", "AppendTags([]) invalid"},
+		{float64(1), "append_tags must be a string"},
+	} {
+		if err := ar.UpdateColumn(nil, "append_tags", tc.value); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Fatalf("append_tags %v: expected error containing %q, got: %v", tc.value, tc.wantErr, err)
+		}
 	}
 }

@@ -113,6 +113,8 @@ func TestQueryData_BuildsMetricAggregations(t *testing.T) {
 		{function: "max", aggregation: "max"},
 		{function: "min", aggregation: "min"},
 		{function: "sum", aggregation: "sum"},
+		{function: "distinct_count", aggregation: "cardinality"},
+		{function: "cardinality", aggregation: "cardinality"},
 		{function: "p90", aggregation: "percentiles", percentile: 90},
 		{function: "p95", aggregation: "percentiles", percentile: 95},
 		{function: "p99", aggregation: "percentiles", percentile: 99},
@@ -281,4 +283,34 @@ func TestMakeQuery_AppendsQuotedEventTagsAndOverridesRange(t *testing.T) {
 			require.Equal(t, "status:error", input["filter"])
 		})
 	}
+}
+
+func TestQueryData_ParsesDistinctCountAggregation(t *testing.T) {
+	q := round2Query()
+	q.Start = 120
+	q.End = 240
+	q.MetricAggr = MetricAggr{Field: "user_id.keyword", Func: "distinct_count"}
+	q.GroupBy = []GroupBy{{Cate: Terms, Field: "service.keyword"}}
+
+	search := func(_ context.Context, _ []string, source interface{}, _, _ int) (*elastic.SearchResult, error) {
+		body := round2Source(t, source)
+		ts := body["aggregations"].(map[string]interface{})["ts"].(map[string]interface{})
+		svc := ts["aggregations"].(map[string]interface{})["service.keyword"].(map[string]interface{})
+		card := svc["aggregations"].(map[string]interface{})["user_id.keyword"].(map[string]interface{})
+		require.JSONEq(t, `{"field":"user_id.keyword"}`, mustRound2JSON(t, card["cardinality"]))
+		return round2SearchResult(`{"buckets":[
+			{"key":120000,"key_as_string":"120000","service.keyword":{"buckets":[{"key":"auth","user_id.keyword":{"value":12}}]}},
+			{"key":180000,"key_as_string":"180000","service.keyword":{"buckets":[{"key":"auth","user_id.keyword":{"value":19}}]}}
+		]}`), nil
+	}
+
+	items, err := QueryData(context.Background(), q, 1000, "8.0.0", search)
+
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.Equal(t, model.Metric{
+		"__name__":        "A_user_id.keyword_distinct_count",
+		"service.keyword": "auth",
+	}, items[0].Metric)
+	require.Equal(t, [][]float64{{120, 12}, {180, 19}}, items[0].Values)
 }

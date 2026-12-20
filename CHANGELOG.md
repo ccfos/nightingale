@@ -1,5 +1,9 @@
 # Unreleased
 
+## Integrations
+
+- The new [Flashduty On-call setup guide](https://n9e.io/docs/notifications/flashduty) shows how to send a test alert through the built-in media type and verify recovery. It includes a Categraf CPU example.
+
 ## Doris queries
 
 - Add optional row-consumer methods to the Doris client and datasource without changing the public datasource interface. The existing collected-result methods reuse the same row reader.

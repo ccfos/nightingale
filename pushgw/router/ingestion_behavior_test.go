@@ -35,7 +35,7 @@ func ingestionRouter(t *testing.T) (*Router, *[]prompb.TimeSeries) {
 		pstat.CounterDropSampleTotal, pstat.CounterPushQueueOverLimitTotal = drop, overLimit
 	})
 	pstat.CounterSampleTotal = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "test_samples"}, []string{"channel"})
-	pstat.CounterSampleReceivedByIdent = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "test_idents"}, []string{"ident"})
+	pstat.CounterSampleReceivedByIdent = pstat.NewIdentSampleCounter(prometheus.CounterOpts{Name: "test_idents"}, "ident")
 	pstat.CounterDropSampleTotal = prometheus.NewCounter(prometheus.CounterOpts{Name: "test_drops"})
 	pstat.CounterPushQueueOverLimitTotal = prometheus.NewCounter(prometheus.CounterOpts{Name: "test_over_limit"})
 	captured := &[]prompb.TimeSeries{}

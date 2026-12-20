@@ -25,7 +25,7 @@ func init() {
 
 const (
 	// 文档站。内嵌页面的 permalink = 站点地址 + 归档内路径去掉 ".md"
-	n9eDocSiteURL = "https://n9e.github.io"
+	n9eDocSiteURL = "https://n9e.io"
 
 	// 内嵌文档的解析上限。现在约 400 页（中英各 ~200）、解压后 ~3 MB，留足余量；
 	// 只防构建脚本把错的目录打进来。
@@ -391,9 +391,9 @@ func parseDocsTarball(data []byte) ([]docEntry, error) {
 // `## Foo[\u200b](#foo "Direct link to Foo")` — pure noise for search and LLM.
 var docHeadingAnchorRe = regexp.MustCompile(`\[\x{200B}\]\(#[^)]*\)`)
 
-// in-page links point at the Markdown copies (https://n9e.github.io/docs/x.md);
-// rewritten to the HTML page so links the LLM passes on open normally.
-var docMarkdownLinkRe = regexp.MustCompile(`(https://n9e\.github\.io/[^\s()"#]*?)\.md\b`)
+// in-page links point at the Markdown copies (https://n9e.io/docs/x.md or legacy https://n9e.github.io/docs/x.md);
+// rewritten to the HTML page on n9e.io so links the LLM passes on open normally.
+var docMarkdownLinkRe = regexp.MustCompile(`https://(?:n9e\.io|n9e\.github\.io)(/[^\s()"#]*?)\.md\b`)
 
 // parseDocPage reads one rendered page. Its layout is fixed by the site build:
 //
@@ -418,7 +418,7 @@ func parseDocPage(name, raw string) (docEntry, bool) {
 	text := strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
 	text = docHeadingAnchorRe.ReplaceAllString(text, "")
 	text = stripDocBreadcrumb(text)
-	text = docMarkdownLinkRe.ReplaceAllString(text, "$1")
+	text = docMarkdownLinkRe.ReplaceAllString(text, n9eDocSiteURL+"$1")
 
 	var title, desc string
 	if strings.HasPrefix(text, "# ") {

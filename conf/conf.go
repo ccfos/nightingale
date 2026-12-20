@@ -72,6 +72,10 @@ func initConfig(configDir, cryptoKey string, isCenter bool) (*ConfigType, error)
 		return nil, fmt.Errorf("failed to load configs of directory: %s error: %s", configDir, err)
 	}
 
+	if _, hasEmptyUsername := config.HTTP.MetricsBasicAuth[""]; config.HTTP.ExposeMetrics && hasEmptyUsername {
+		return nil, fmt.Errorf("HTTP.MetricsBasicAuth contains an empty username")
+	}
+
 	if err := config.EmbeddedTSDB.PreCheck(); err != nil {
 		return nil, err
 	}

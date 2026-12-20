@@ -211,7 +211,7 @@ func (rt *Router) falconPush(c *gin.Context) {
 				rt.AppendLabels(pt, target, rt.BusiGroupCache)
 			}
 
-			pstat.CounterSampleReceivedByIdent.WithLabelValues(ident).Inc()
+			pstat.CounterSampleReceivedByIdent.Inc(ident)
 		}
 
 		err = rt.ForwardToQueue(c.ClientIP(), queueid, pt)

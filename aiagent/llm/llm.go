@@ -124,9 +124,22 @@ type GenerateResponse struct {
 
 // Usage represents token usage statistics
 type Usage struct {
+	// PromptTokens is the full input size, cached part included, so that
+	// CachedTokens/PromptTokens is the cache hit ratio for every provider.
+	// Anthropic reports input_tokens without the cached and cache-write parts;
+	// its converter adds them back.
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
+
+	// CachedTokens is the part of PromptTokens served from the provider's
+	// prompt cache (OpenAI prompt_tokens_details.cached_tokens, DeepSeek
+	// prompt_cache_hit_tokens, Anthropic cache_read_input_tokens, Gemini
+	// cachedContentTokenCount). 0 when the provider does not report it.
+	CachedTokens int `json:"cached_tokens,omitempty"`
+	// CacheWriteTokens is the part of PromptTokens written to the cache by this
+	// request (Anthropic cache_creation_input_tokens). Only Anthropic reports it.
+	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
 }
 
 // StreamChunk represents a chunk in streaming response
@@ -144,8 +157,12 @@ type StreamChunk struct {
 	ThinkingBlock *ThinkingBlock `json:"thinking_block,omitempty"`
 	ToolCalls     []ToolCall     `json:"tool_calls,omitempty"`
 	FinishReason  string         `json:"finish_reason,omitempty"`
-	Done          bool           `json:"done"`
-	Error         error          `json:"error,omitempty"`
+	// Usage is the token usage of the whole call. Providers send it on the
+	// final Done chunk (Gemini also on intermediate chunks, cumulatively);
+	// consumers keep the last non-nil value.
+	Usage *Usage `json:"usage,omitempty"`
+	Done  bool   `json:"done"`
+	Error error  `json:"error,omitempty"`
 }
 
 // parseToolJSONObject 把工具调用参数/结果字符串解析为 JSON 对象——Claude 的

@@ -109,7 +109,8 @@ type Datasource interface {
 }
 
 // ReadAddrApplier is optional: datasources with a local read addr implement this.
-// Called once at init with the process identity (isCenter). Write addresses must not be touched.
+// Called once at init with the process identity (isCenter). On edge, datasources of other engine
+// clusters are also called with isCenter=true so they read via the center addr. Write addresses must not be touched.
 type ReadAddrApplier interface {
 	ApplyReadAddr(isCenter bool) (usedLocal bool)
 }

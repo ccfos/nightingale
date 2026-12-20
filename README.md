@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=badge-en"><img alt="Try the Nightingale live demo" src="https://img.shields.io/badge/Live%20Demo-play.n9e.io-6C53FF" /></a>
   <a href="https://github.com/ccfos/nightingale/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/ccfos/nightingale" /></a>
   <a href="https://pkg.go.dev/github.com/ccfos/nightingale/v6"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/ccfos/nightingale/v6.svg" /></a>
   <a href="https://coveralls.io/github/ccfos/nightingale?branch=main"><img alt="Coverage status" src="https://coveralls.io/repos/github/ccfos/nightingale/badge.svg?branch=main" /></a>
@@ -20,20 +21,23 @@
 </p>
 
 <p align="center">
+  <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=en">Live demo</a> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="https://n9e.github.io/docs">Documentation</a> ·
-  <a href="https://n9e.github.io/download">Download</a> ·
+  <a href="https://n9e.io/docs">Documentation</a> ·
+  <a href="https://n9e.io/download">Download</a> ·
   <a href="https://github.com/ccfos/nightingale/releases">Releases</a> ·
   <a href="#community">Community</a>
 </p>
 
-[English](README.md) | [中文](README_zh.md) | [日本語](README_ja.md)
+[English](README.md) | [中文](README_zh.md) | [日本語](README_ja.md) | [Русский](README_ru.md)
 
-Nightingale brings alert rules, event processing, and notification routing into one place. Connect Prometheus, VictoriaMetrics, Elasticsearch, Loki, ClickHouse, and other data sources you already run, then deliver alerts to Slack, PagerDuty, and your team's existing tools.
+Nightingale brings alert rules, event processing, and notification routing into one place. Connect Prometheus, VictoriaMetrics, Elasticsearch, Loki, ClickHouse, and other data sources you already run, then deliver alerts to Slack, PagerDuty, Flashduty, and your team's existing tools.
 
 **Self-hosted · Apache-2.0 · Built-in AI agent · MCP server**
 
-![Nightingale queries Prometheus, VictoriaMetrics, Elasticsearch, Loki, ClickHouse, and PostgreSQL, evaluates alert rules, processes events, and routes notifications to Slack, PagerDuty, Discord, Email, Telegram, and Jira. The engine includes an AI agent and MCP server.](doc/img/readme/architecture-overseas.svg)
+![Nightingale queries Prometheus, VictoriaMetrics, Elasticsearch, Loki, ClickHouse, and PostgreSQL, evaluates alert rules, processes events, and routes notifications to Flashduty, Slack, PagerDuty, Discord, Email, Telegram, and Jira. The engine includes an AI agent and MCP server.](doc/img/readme/architecture-overseas.svg)
+
+For multiple sites, manage rules centrally and run `n9e-edge` next to each Prometheus. During a network partition, a running edge keeps evaluating its last synced rules and can notify receivers it can still reach. See the [multi-site deployment guide](https://n9e.io/docs/install/edge?utm_source=github.com&utm_medium=referral&utm_campaign=edge_partition&utm_content=readme_en_guide) and the [two-site partition test with query logs and webhook receipts](https://n9e.io/blog/prometheus-edge-network-partition?utm_source=github.com&utm_medium=referral&utm_campaign=edge_partition&utm_content=readme_en_lab).
 
 ## Why Nightingale?
 
@@ -42,6 +46,8 @@ Nightingale brings alert rules, event processing, and notification routing into 
 - **Understand what happened to an alert.** Inspect rule evaluation records, historical events, and notification results to trace a query through to delivery.
 
 ## Quick start
+
+Want to explore a running instance before installing anything? Open the **[public live demo](https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=quickstart-en)** — pre-loaded with live hosts, firing alerts, PromQL and log queries, and the built-in AI assistant (no sign-in required).
 
 With Git and Docker Compose installed, start the included evaluation stack:
 
@@ -67,6 +73,8 @@ Nightingale queries your data sources, evaluates alert conditions, processes eve
 
 Keep Grafana for visualization and your on-call platform for scheduling, escalation, and incident response. Nightingale also includes dashboards for teams that want to explore data alongside their alerts.
 
+Nightingale ships with a built-in Flashduty media type. For schedules, acknowledgment and escalation, [send a test alert to Flashduty On-call](https://n9e.io/docs/notifications/flashduty?from=nightingale-readme).
+
 Starting without a monitoring stack? The standalone configuration includes an optional embedded TSDB for small, single-instance deployments. [Categraf](https://github.com/flashcatcloud/categraf) is an optional collector for hosts, middleware, databases, and network devices.
 
 ## Key capabilities
@@ -80,7 +88,7 @@ Starting without a monitoring stack? The standalone configuration includes an op
 | Reusable integrations | Start with bundled collector configurations, alert rules, and dashboards. Review queries and thresholds for your environment before enabling them. |
 | Distributed evaluation | Distribute rules across alerting engines and use `n9e-edge` to evaluate alerts close to remote data sources. |
 
-Notification integrations include **Slack, PagerDuty, Discord, Email, Telegram, Mattermost, Jira, and Jira Service Management**, with HTTP webhooks and scripts for custom destinations. See the [native notification channel reference](doc/api/notify-channel-native.md) for configuration details.
+Notification integrations include **Slack, PagerDuty, Flashduty, Discord, Email, Telegram, Mattermost, Jira, and Jira Service Management**, with HTTP webhooks and scripts for custom destinations. See the [native notification channel reference](doc/api/notify-channel-native.md) for configuration details.
 
 For automated responses, connect [ibex](https://github.com/flashcatcloud/ibex) to run predefined remediation scripts when an alert fires.
 
@@ -199,7 +207,7 @@ Manage alert rules by data source and business group:
 
 For production, pin a release, configure credentials and TLS, back up the metadata database, and monitor rule evaluation and notification failures. Multiple Nightingale instances share a metadata database and Redis; use external time-series storage for a multi-instance deployment. The embedded TSDB stores data on one instance's local disk.
 
-See the [documentation](https://n9e.github.io/docs), the [installation guide](https://n9e.github.io/docs/install/overview), [release notes](https://github.com/ccfos/nightingale/releases), and [security policy](SECURITY.md) for further guidance and supported versions.
+See the [documentation](https://n9e.io/docs), the [installation guide](https://n9e.io/docs/install/overview), [release notes](https://github.com/ccfos/nightingale/releases), and [security policy](SECURITY.md) for further guidance and supported versions.
 
 ## FAQ
 
@@ -221,7 +229,7 @@ Alerting works without AI. The built-in assistant sends prompts and the data it 
 
 **Does Nightingale provide on-call scheduling and escalation?**
 
-Connect an on-call platform such as PagerDuty for schedules, escalation policies, and incident response. Nightingale handles rule evaluation, event processing, and notification routing.
+Connect an on-call platform such as PagerDuty or [Flashduty On-call](https://www.flashduty.com/en/products/on-call?from=n9e&utm_source=github&utm_medium=referral&utm_campaign=nightingale_integration&utm_content=nightingale-readme) for schedules, escalation policies, and incident response. Nightingale handles rule evaluation, event processing, and notification routing.
 
 ## Community
 

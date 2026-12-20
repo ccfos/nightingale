@@ -53,7 +53,7 @@ func TestExecuteProcessorTool_MergesArgumentsAndReportsEventChanges(t *testing.T
 	require.Equal(t, "original", settings["output_field"])
 	request := <-received
 	messages := request["messages"].([]interface{})
-	require.Equal(t, "inspect CPU", messages[len(messages)-1].(map[string]interface{})["content"])
+	require.Equal(t, "inspect CPU", withoutTimeNote(t, messages[len(messages)-1].(map[string]interface{})["content"].(string)))
 }
 
 func TestExecuteProcessorTool_RejectsUnavailableProcessor(t *testing.T) {
@@ -118,7 +118,7 @@ func TestExecuteSkillTool_MergesArgumentsWithoutChangingCachedConfig(t *testing.
 	require.Equal(t, "original", settings["output_field"])
 	request := <-received
 	messages := request["messages"].([]interface{})
-	require.Equal(t, "inspect memory", messages[len(messages)-1].(map[string]interface{})["content"])
+	require.Equal(t, "inspect memory", withoutTimeNote(t, messages[len(messages)-1].(map[string]interface{})["content"].(string)))
 }
 
 func TestExecuteSkillTool_RejectsUnavailableTool(t *testing.T) {

@@ -7,7 +7,9 @@
 </p>
 
 <p align="center">
-<a href="https://flashcat.cloud/docs/">
+<a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=badge-zh">
+  <img alt="Live Demo" src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-play.n9e.io-6C53FF"/></a>
+<a href="https://n9e.io/zh/docs">
   <img alt="Docs" src="https://img.shields.io/badge/docs-get%20started-brightgreen"/></a>
 <a href="https://hub.docker.com/u/flashcatcloud">
   <img alt="Docker pulls" src="https://img.shields.io/docker/pulls/flashcatcloud/nightingale"/></a>
@@ -31,7 +33,15 @@
 
 <img referrerpolicy="no-referrer-when-downgrade" src="https://play.n9e.io/stats/p/qD3jn0con" alt="" />
 
-[English](./README.md) | [中文](./README_zh.md) | [日本語](./README_ja.md)
+<p align="center">
+  <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=zh">在线体验 (Live Demo)</a> ·
+  <a href="https://n9e.io/zh/docs/get-started/quick-start">快速开始</a> ·
+  <a href="https://n9e.io/zh/docs">官方文档</a> ·
+  <a href="https://n9e.io/zh/download">下载安装</a> ·
+  <a href="https://github.com/ccfos/nightingale/releases">版本发布</a>
+</p>
+
+[English](./README.md) | [中文](./README_zh.md) | [日本語](./README_ja.md) | [Русский](./README_ru.md)
 
 ## 夜莺是什么
 
@@ -42,7 +52,7 @@
 > - 💡夜莺服务端已内置 MCP Server：n9e 进程自身在 `/mcp` 暴露 [MCP](https://modelcontextprotocol.io/) 端点，无需额外部署任何进程，AI 助手即可用自然语言查数据、管告警，详见下文 [MCP Server](#mcp-server) 章节。
 > - 夜莺监控项目，最初由滴滴开发和开源，并于 2022 年 5 月 11 日，捐赠予中国计算机学会开源发展技术委员会（CCF ODTC），为 CCF ODTC 成立后接受捐赠的第一个开源项目。
 
-![](https://n9e.github.io/img/global/arch-bg.png)
+![](https://n9e.io/img/global/arch-bg.png)
 
 ## 夜莺的工作逻辑
 
@@ -54,11 +64,15 @@
 
 [Categraf](https://github.com/flashcatcloud/categraf) 可以采集操作系统、网络设备、各类中间件、数据库的监控数据，通过 Remote Write 协议推送给夜莺，夜莺把监控数据转存到时序库（如 Prometheus、VictoriaMetrics 等），并提供告警和可视化能力。
 
-对于个别边缘机房，如果和中心夜莺服务端网络链路不好，希望提升告警可用性，夜莺也提供边缘机房告警引擎下沉部署模式，这个模式下，即便边缘和中心端网络割裂，告警功能也不受影响。
+需要值班排班、告警认领或超时升级时，可以用内置通知媒介[把夜莺告警接入 Flashduty](https://n9e.io/zh/docs/notifications/flashduty?from=nightingale-readme)。
+
+多机房部署时，可以在中心统一管理规则，在链路不稳定的机房部署 `n9e-edge`。与中心断开后，运行中的边缘引擎继续用最后同步的规则查询本地 Prometheus。通知能否送达取决于机房能否直达接收端。
 
 ![边缘部署模式](doc/img/readme/20240222102119.png)
 
-> 上图中，机房A和中心机房的网络链路很好，所以直接由中心端的夜莺进程做告警引擎，机房B和中心机房的网络链路不好，所以在机房B部署了 `n9e-edge` 做告警引擎，对机房B的数据源做告警判定。
+图中机房 A 由中心直接判定，机房 B 由本地的 `n9e-edge` 判定。具体配置见[多机房 Prometheus 部署指南](https://n9e.io/zh/docs/install/edge?utm_source=github.com&utm_medium=referral&utm_campaign=edge_partition&utm_content=readme_zh_guide)。
+
+如果两个机房都部署边缘引擎，断开其中一个与中心的连接，再修改告警阈值，哪边会先用上新规则？[查看两机房断网实测、查询日志和复现脚本](https://n9e.io/zh/docs/operations/edge-partition?utm_source=github.com&utm_medium=referral&utm_campaign=edge_partition&utm_content=readme_zh_lab#lab)。
 
 ## MCP Server
 
@@ -169,21 +183,17 @@ Cursor 配置里，不要提交到本仓库。
 
 除 MCP 之外，同一个进程还在 `/a2a` 暴露 [A2A](https://a2a-protocol.org/) 端点，把夜莺内置 AI 助手包装成标准的 Agent 供其他智能体调用，详见 [doc/api/a2a.md](./doc/api/a2a.md)。如果你更希望把 MCP Server 作为独立进程部署、去连远端的夜莺，独立版 [n9e-mcp-server](https://github.com/n9e/n9e-mcp-server/) 提供的是同一套工具。
 
-## 告警降噪、升级、协同
+## 值班排班、告警认领与升级
 
 夜莺的侧重点是做告警引擎，即负责产生告警事件，并根据规则做灵活派发，内置支持 20 种通知媒介（电话、短信、邮件、钉钉、飞书、企微、Slack 等）。
 
-如果您有更高级的需求，比如：
-
-- 想要把公司的多套监控系统产生的事件聚拢到一个平台，统一做收敛降噪、响应处理、数据分析
-- 想要支持人员的排班，践行 On-call 文化，想要支持告警认领、升级（避免遗漏）、协同处理
-
-那夜莺是不合适的，推荐您选用 [FlashDuty](https://flashcat.cloud/product/flashcat-duty/) 这样的 On-call 产品，产品简单易用，也有免费套餐。
+夜莺开源版内置 Flashduty 通知媒介。需要汇总多套监控系统的告警，或者让当班人员认领并在超时后升级时，可以把指定告警送到 [Flashduty On-call](https://www.flashduty.com/zh/products/on-call?from=n9e&utm_source=github&utm_medium=referral&utm_campaign=nightingale_integration&utm_content=nightingale-readme)。配置后发一条测试告警，再到 Flashduty 确认事件实际送达。
 
 
 ## 相关资料 & 交流渠道
+- 🚀 [免登录在线演示环境 (play.n9e.io)](https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=resources-zh) 预置 18 台实时上报主机、活跃告警、PromQL / LogsQL 一键试查与内置 AI 助手，点开即用
 - 📚 [夜莺介绍PPT](https://mp.weixin.qq.com/s/Mkwx_46xrltSq8NLqAIYow) 对您了解夜莺各项关键特性会有帮助（PPT链接在文末）
-- 👉 [文档中心](https://flashcat.cloud/docs/) 为了更快的访问速度，站点托管在 [FlashcatCloud](https://flashcat.cloud)
+- 👉 [官方文档站 (n9e.io)](https://n9e.io/zh/docs) 包含快速开始、数据源接入、告警规则库与生产部署指南
 - ❤️ [报告 Bug](https://github.com/ccfos/nightingale/issues/new?assignees=&labels=&projects=&template=question.yml) 写清楚问题描述、复现步骤、截图等信息，更容易得到答案
 - 💡 前后端代码分离，前端代码仓库：[https://github.com/n9e/fe](https://github.com/n9e/fe)
 - 🎯 关注[这个公众号](https://gitlink.org.cn/UlricQin)了解更多夜莺动态和知识

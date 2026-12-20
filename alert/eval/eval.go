@@ -21,6 +21,7 @@ import (
 	"github.com/ccfos/nightingale/v6/dscache"
 	dskittypes "github.com/ccfos/nightingale/v6/dskit/types"
 	"github.com/ccfos/nightingale/v6/models"
+	"github.com/ccfos/nightingale/v6/pkg/cronx"
 	"github.com/ccfos/nightingale/v6/pkg/ctx"
 	"github.com/ccfos/nightingale/v6/pkg/evallog"
 	"github.com/ccfos/nightingale/v6/pkg/hash"
@@ -109,7 +110,10 @@ func NewAlertRuleWorker(rule *models.AlertRule, datasourceId int64, Processor *p
 		rule.CronPattern = fmt.Sprintf("@every %ds", interval)
 	}
 
-	arw.Scheduler = cron.New(cron.WithSeconds(), cron.WithChain(cron.SkipIfStillRunning(cron.DefaultLogger)))
+	arw.Scheduler = cron.New(cron.WithSeconds(), cron.WithChain(
+		cron.SkipIfStillRunning(cron.DefaultLogger),
+		cronx.Recover(fmt.Sprintf("alert_eval_%d datasource_%d", rule.Id, datasourceId)),
+	))
 
 	// Validate first: AddFunc can panic (not just fail) on some malformed patterns.
 	cronPattern := rule.CronPattern

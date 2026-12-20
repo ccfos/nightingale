@@ -62,26 +62,38 @@ type testFireStage struct {
 	Data   gin.H  `json:"data"`
 }
 
-// 同一 用户 + 业务组 的触发间隔下限，防止误连点骚扰真实接收人。
-// key 只用可信来源（me.Id + URL 上的 bgid），不含请求体字段，避免被换 config.id 绕过。
-const testFireMinInterval = 10 * time.Second
+// Minimum interval between two test fires by the same user in the same busi
+// group, so repeated clicks don't flood real receivers. The limiter lives in
+// process memory, so each center instance counts on its own.
+// The key only uses trusted sources (me.Id and the bgid in the URL), never
+// request body fields, so swapping config.id can't bypass it.
+const defaultTestFireMinInterval = time.Second
 
 var (
 	testFireMu      sync.Mutex
 	testFireLastRun = map[string]time.Time{}
 )
 
+// testFireMinInterval returns the configured Center.TestFire.MinInterval,
+// falling back to the default when it is unset or <= 0.
+func (rt *Router) testFireMinInterval() time.Duration {
+	if rt.Center.TestFire.MinInterval > 0 {
+		return rt.Center.TestFire.MinInterval
+	}
+	return defaultTestFireMinInterval
+}
+
 // testFireAllow 原子判定是否允许本次触发，并顺带清理过期条目（键有界，无需后台 GC）
-func testFireAllow(key string) bool {
+func testFireAllow(key string, interval time.Duration) bool {
 	testFireMu.Lock()
 	defer testFireMu.Unlock()
 	now := time.Now()
 	for k, ts := range testFireLastRun {
-		if now.Sub(ts) >= testFireMinInterval {
+		if now.Sub(ts) >= interval {
 			delete(testFireLastRun, k)
 		}
 	}
-	if ts, ok := testFireLastRun[key]; ok && now.Sub(ts) < testFireMinInterval {
+	if ts, ok := testFireLastRun[key]; ok && now.Sub(ts) < interval {
 		return false
 	}
 	testFireLastRun[key] = now
@@ -109,7 +121,7 @@ func (rt *Router) alertRuleTestFire(c *gin.Context) {
 		ginx.Bomb(http.StatusBadRequest, "severity must be 1, 2 or 3")
 	}
 
-	if !testFireAllow(fmt.Sprintf("%d:%d", me.Id, bgid)) {
+	if !testFireAllow(fmt.Sprintf("%d:%d", me.Id, bgid), rt.testFireMinInterval()) {
 		ginx.Bomb(http.StatusTooManyRequests, "test fire too frequently, please retry later")
 	}
 
@@ -680,7 +692,7 @@ func (rt *Router) runTestFireNotify(cfg *models.AlertRule, event *models.AlertCu
 				results = append(results, item)
 				continue
 			}
-			resp, err := SendNotifyChannelMessage(rt.Ctx, rt.UserCache, rt.UserGroupCache, nc, []*models.AlertCurEvent{sendEvent})
+			resp, err := sendNotifyChannelMessage(rt.Ctx, rt.UserCache, rt.UserGroupCache, nc, []*models.AlertCurEvent{sendEvent}, rt.TestFireNotifyPrepare)
 			if err != nil {
 				item["sent"] = false
 				item["error"] = redactSensitive(err.Error())

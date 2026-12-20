@@ -71,10 +71,6 @@ func TestR8dAppResponseReadFailures(t *testing.T) {
 			return e
 		}},
 		{"ding token", func(c *http.Client) error { _, e := GetAccessToken(context.Background(), c, "app", "secret"); return e }},
-		{"ding upload", func(c *http.Client) error {
-			_, e := UploadMedia(context.Background(), c, "token", "image", "aW1hZ2U=")
-			return e
-		}},
 	} {
 		for _, transportError := range []bool{false, true} {
 			t.Run(tc.name+map[bool]string{false: "body", true: "transport"}[transportError], func(t *testing.T) {
@@ -158,4 +154,10 @@ func TestR8dNativeErrorHints(t *testing.T) {
 			}
 		})
 	}
+}
+
+type flashDutyTestTransport func(*http.Request) (*http.Response, error)
+
+func (f flashDutyTestTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
 }

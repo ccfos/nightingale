@@ -22,7 +22,8 @@ import (
 //
 //  1. 单条工具观测截断：超长观测（大查询结果等）截到 HistoryObservationCapBytes。
 //     load_skill 的结果豁免——技能工作流被截断会直接破坏后续轮执行。
-//  2. 旧观测清理：总量仍超预算时，从最旧的观测开始把正文替换为占位文本，保留
+//  2. 旧观测清理：总量仍超预算时，从最旧的观测开始把正文替换为占位文本（按
+//     HistoryClearBatch 整批推进），保留
 //     最近 HistoryKeepRecentObservations 条观测原文与 load_skill 结果。只清内容
 //     不动结构——工具配对（assistant 调用轮 ↔ tool 结果轮）保持完整，模型仍能看
 //     到"调过什么工具"，丢的只是陈旧观测正文（对齐 Anthropic context editing
@@ -30,10 +31,17 @@ import (
 //     它们能保住对话骨架，比直接掐头丢整段消息损失小得多）。
 //  3. 预算窗口：仍超预算时保留最新后缀，并保证窗口不以孤儿工具结果开窗——
 //     工具结果必须跟在它的 assistant 调用之后，否则 provider 以配对不完整
-//     拒绝（4xx）；优先从一条用户消息开始。被丢弃的部分以省略标记说明，
+//     拒绝（4xx）；优先从一条用户消息开始，且起点对齐到每
+//     HistoryWindowAnchorTurns 条用户消息一个的锚点。被丢弃的部分以省略标记说明，
 //     标记并入窗口首条 user 轮（独立成轮会破坏 user/assistant 严格交替）。
 //
 // 全部为纯确定性策略（零额外 LLM 成本）；LLM 摘要压缩可在其上替换第 3 步。
+//
+// Prompt cache: providers cache the request prefix, so a projection is only
+// cheap if it changes as rarely as possible as the history grows. Steps 2 and 3
+// therefore move their boundaries in coarse steps (whole batches, anchor turns)
+// instead of to the exact byte the budget allows; between two moves, every
+// turn's projection is the previous turn's projection plus new messages.
 
 // projectHistory 返回 history 的投影。budget<=0 时用 DefaultHistoryBudgetBytes。
 // 投影只用于本次 LLM 调用，绝不回写持久化历史。
@@ -58,9 +66,11 @@ func projectHistory(history []ChatMessage, budget int) []ChatMessage {
 		return projected
 	}
 
-	// 第 2 步：旧观测清理——从最旧开始替换为占位文本，留够预算即停；最近
-	// HistoryKeepRecentObservations 条观测始终保留原文（近期工具结果往往是
-	// 本轮决策的直接依据）。
+	// 第 2 步：旧观测清理——从最旧开始替换为占位文本，整批推进，留够预算即停；
+	// 最近 HistoryKeepRecentObservations 条观测始终保留原文（近期工具结果往往是
+	// 本轮决策的直接依据）。清理的总是最旧的前 cleared 条，cleared 只取
+	// HistoryClearBatch 的整数倍（或全部可清理的条数），历史变长时它只增不减，
+	// 两次增长之间每轮的清理结果完全相同。
 	var obs []int
 	for i := range projected {
 		if isCappableObservation(projected[i]) {
@@ -68,15 +78,20 @@ func projectHistory(history []ChatMessage, budget int) []ChatMessage {
 		}
 	}
 	if len(obs) > HistoryKeepRecentObservations {
-		for _, i := range obs[:len(obs)-HistoryKeepRecentObservations] {
-			if total <= budget {
-				break
+		clearable := obs[:len(obs)-HistoryKeepRecentObservations]
+		for cleared := 0; total > budget && cleared < len(clearable); {
+			end := cleared + HistoryClearBatch
+			if end > len(clearable) {
+				end = len(clearable)
 			}
-			if len(clearedObservationNote) >= len(projected[i].Content) {
-				continue // 原文已比占位文本短，清了不省反亏
+			for _, i := range clearable[cleared:end] {
+				if len(clearedObservationNote) >= len(projected[i].Content) {
+					continue // 原文已比占位文本短，清了不省反亏
+				}
+				total -= len(projected[i].Content) - len(clearedObservationNote)
+				projected[i].Content = clearedObservationNote
 			}
-			total -= len(projected[i].Content) - len(clearedObservationNote)
-			projected[i].Content = clearedObservationNote
+			cleared = end
 		}
 	}
 
@@ -104,6 +119,7 @@ func projectHistory(history []ChatMessage, budget int) []ChatMessage {
 	for start < lastUser && !isRealUserTurn(projected[start]) {
 		start++
 	}
+	start = snapToWindowAnchor(projected, start, lastUser)
 	// 最后一条 user 之后的内容单独就超预算时（start 已越过 lastUser），上面
 	// 的修正无从落点，窗口可能停在孤儿观测上——其 assistant 调用轮已被丢弃，
 	// 以它开窗会被 provider 以配对不完整拒绝（4xx）。继续跳过观测轮直到合法落点。
@@ -130,6 +146,25 @@ func projectHistory(history []ChatMessage, budget int) []ChatMessage {
 	out = append(out, ChatMessage{Role: "user", Content: marker})
 	out = append(out, projected[start:]...)
 	return out
+}
+
+// snapToWindowAnchor moves a window start forward to the next anchor: every
+// HistoryWindowAnchorTurns-th user message, counted from the start of the
+// history. Anchors are fixed positions of the append-only history, so the
+// snapped start only changes when the minimal start passes an anchor. When no
+// anchor lies in [start, lastUser] the start is left as is.
+func snapToWindowAnchor(msgs []ChatMessage, start, lastUser int) int {
+	users := 0
+	for i := 0; i <= lastUser && i < len(msgs); i++ {
+		if !isRealUserTurn(msgs[i]) {
+			continue
+		}
+		if users%HistoryWindowAnchorTurns == 0 && i >= start {
+			return i
+		}
+		users++
+	}
+	return start
 }
 
 // msgSize 估算一条消息回放进请求的体积：正文 + 工具调用参数。assistant 工具

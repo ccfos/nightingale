@@ -141,6 +141,79 @@ func AlertingEngineGetsAlive(ctx *ctx.Context, aliveSince int64) ([]AlertingEngi
 	return arr, err
 }
 
+// AlertingEngineGetsAliveOfCluster returns the rows with clock > aliveSince of the engine cluster cluster,
+// plus those of datasourceIds whatever their engine cluster. The two sets use the same filters as
+// ActiveServersByEngineName and ActiveServers.
+func AlertingEngineGetsAliveOfCluster(ctx *ctx.Context, aliveSince int64, cluster string, datasourceIds []int64) ([]AlertingEngines, error) {
+	session := DB(ctx).Model(new(AlertingEngines)).Select("instance", "engine_cluster", "datasource_id")
+	if len(datasourceIds) == 0 {
+		session = session.Where("clock > ? and engine_cluster = ?", aliveSince, cluster)
+	} else {
+		session = session.Where("clock > ? and (engine_cluster = ? or datasource_id in ?)", aliveSince, cluster, datasourceIds)
+	}
+
+	var arr []AlertingEngines
+	err := session.Find(&arr).Error
+	return arr, err
+}
+
+// AlertingEngineHeartbeatBatch refreshes the heartbeat of instance on all datasourceIds and inserts the
+// missing rows. Center only; an edge reports through AlertingEngineHeartbeatWithCluster.
+//
+// The number of statements does not grow with the number of datasources: on a slow alerting_engines
+// table, one statement or two per datasource push a round with many datasources past the active window.
+//
+// The UPDATE must filter on datasource_id: by instance and engine_cluster alone it would keep alive the
+// rows of a datasource moved to another engine cluster, which would then put this instance into its
+// ring, and the rules hashed to this instance would run nowhere.
+func AlertingEngineHeartbeatBatch(ctx *ctx.Context, instance, cluster string, datasourceIds []int64) error {
+	if len(datasourceIds) == 0 {
+		return nil
+	}
+
+	var existing []int64
+	err := DB(ctx).Model(new(AlertingEngines)).
+		Where("instance = ? and engine_cluster = ? and datasource_id in ?", instance, cluster, datasourceIds).
+		Distinct("datasource_id").Pluck("datasource_id", &existing).Error
+	if err != nil {
+		return err
+	}
+
+	now := time.Now().Unix()
+	if len(existing) > 0 {
+		err = DB(ctx).Model(new(AlertingEngines)).
+			Where("instance = ? and engine_cluster = ? and datasource_id in ?", instance, cluster, existing).
+			Update("clock", now).Error
+		if err != nil {
+			return err
+		}
+	}
+
+	seen := make(map[int64]struct{}, len(datasourceIds))
+	for _, id := range existing {
+		seen[id] = struct{}{}
+	}
+
+	var missing []AlertingEngines
+	for _, id := range datasourceIds {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		missing = append(missing, AlertingEngines{
+			Instance:      instance,
+			EngineCluster: cluster,
+			DatasourceId:  id,
+			Clock:         now,
+		})
+	}
+
+	if len(missing) == 0 {
+		return nil
+	}
+	return DB(ctx).Create(&missing).Error
+}
+
 type HeartbeatInfo struct {
 	Instance      string `json:"instance"`
 	EngineCluster string `json:"engine_cluster"`

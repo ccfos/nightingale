@@ -45,12 +45,26 @@ test('trusted authors and waived PRs are skipped', async () => {
 });
 
 test('the diff decides the exemption, not the ticked PR type', async () => {
-  const docsOnly = fakeApi({ files: ['README.md', 'doc/api/x.md', 'alert/eval/eval_test.go', '.github/workflows/test.yml'] });
-  assert.deepEqual(await labelsOf(pr({ body: '' }), docsOnly), []);
+  const docsOnly = ['README.md', 'doc/api/x.md', '.github/workflows/test.yml'];
+  assert.deepEqual(await labelsOf(pr({ body: '' }), fakeApi({ files: docsOnly })), []);
+  const withTests = [...docsOnly, 'alert/eval/eval_test.go', 'alert/eval/testdata/rule.json'];
+  assert.deepEqual(await labelsOf(pr({ body: '' }), fakeApi({ merged: 3, files: withTests })), []);
 
   const refactor = pr({ body: '- [x] Refactor / docs / chore / tests (no behavior change)' });
   assert.deepEqual(await labelsOf(refactor, fakeApi({ files: ['README.md', 'alert/eval/eval.go'] })),
     ['needs-issue', 'needs-evidence']);
+});
+
+test('newcomer tests-only PRs need a discussed issue and count toward the open-PR limit, but no evidence', async () => {
+  // Shape of #3531: a first-time author, one test file, no issue, no screenshots.
+  const tests = { files: ['pkg/poster/http_behavior_test.go', 'pkg/poster/testdata/body.txt'] };
+  const body = '- [x] Refactor / docs / chore / tests (no behavior change)\nWhich issue(s) this PR fixes:\nNot applicable.';
+  assert.deepEqual(await labelsOf(pr({ body }), fakeApi(tests)), ['needs-issue']);
+
+  const discussed = { ...tests, issues: { 100: issue({ labels: ['bug'] }) } };
+  assert.deepEqual(await labelsOf(pr({ body: 'Fixes #100' }), fakeApi(discussed)), []);
+  assert.deepEqual(await labelsOf(pr({ body: 'Fixes #100' }), fakeApi({ ...discussed, open: [8, 9, 10] })), ['over-limit']);
+  assert.deepEqual(await labelsOf(pr({ body: 'Fixes #100' }), fakeApi({ ...tests, merged: 2 })), ['needs-issue']);
 });
 
 test('a PR without self-testing evidence fails whatever the author history', async () => {
@@ -153,7 +167,7 @@ test('parseBody reads closing keywords for this repository only', () => {
 
 // --- side effects ---
 
-function fakeGithub({ comments = [], reopenFails = false } = {}) {
+function fakeGithub({ comments = [], reopenFails = false, files = ['alert/eval/eval.go'] } = {}) {
   const calls = [];
   const record = (name, result = {}) => async (params) => { calls.push([name, params]); return { data: result }; };
   const github = {
@@ -163,7 +177,7 @@ function fakeGithub({ comments = [], reopenFails = false } = {}) {
     rest: {
       repos: { getCollaboratorPermissionLevel: async () => ({ data: { permission: 'read' } }) },
       pulls: {
-        listFiles: async () => ({ data: [{ filename: 'alert/eval/eval.go', changes: 10 }] }),
+        listFiles: async () => ({ data: files.map((filename) => ({ filename, changes: 10 })) }),
         update: async (params) => {
           calls.push(['pulls.update', params]);
           if (reopenFails) throw Object.assign(new Error('cannot reopen'), { status: 422 });
@@ -207,8 +221,16 @@ test('a failing open PR is labeled, commented and closed', async () => {
   const r = await runWith(fakeGithub(), { body: '' });
   assert.deepEqual(r.find('addLabels').labels, ['needs-issue', 'needs-evidence']);
   assert.match(r.find('createComment').body, /closed automatically/);
+  assert.match(r.find('createComment').body, /unit tests alone/);
   assert.equal(r.find('pulls.update').state, 'closed');
   assert.equal(r.failures.length, 1);
+});
+
+test('a closed tests-only PR is not told that unit tests are not enough', async () => {
+  const r = await runWith(fakeGithub({ files: ['alert/eval/eval_test.go'] }), { body: '' });
+  assert.deepEqual(r.find('addLabels').labels, ['needs-issue']);
+  assert.doesNotMatch(r.find('createComment').body, /unit tests alone/);
+  assert.equal(r.find('pulls.update').state, 'closed');
 });
 
 test('a passing open PR without our labels is left untouched', async () => {

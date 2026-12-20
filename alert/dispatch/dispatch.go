@@ -669,7 +669,7 @@ func SendNotifyRuleMessage(ctx *ctx.Context, userCache *memsto.UserCacheType, us
 		if !success {
 			logger.Errorf("failed to enqueue notify task for channel %d, notify_id: %d", notifyChannel.ID, notifyRuleId)
 			sender.NotifyRecord(ctx, events, notifyRuleId, notifyChannel.Name,
-				getSendTarget(nc.Request.CustomParams, nc.Request.Sendtos), "",
+				GetSendTarget(nc.Request.CustomParams, nc.Request.Sendtos), "",
 				errors.New("failed to enqueue notify task, queue is full"))
 		}
 	case "smtp":
@@ -678,14 +678,14 @@ func SendNotifyRuleMessage(ctx *ctx.Context, userCache *memsto.UserCacheType, us
 		result := nc.Provider.Notify(ctx.Ctx, nc.Request)
 		if result == nil {
 			sender.NotifyRecord(ctx, events, notifyRuleId, notifyChannel.Name,
-				getSendTarget(nc.Request.CustomParams, nc.Request.Sendtos), "",
+				GetSendTarget(nc.Request.CustomParams, nc.Request.Sendtos), "",
 				errors.New("smtp provider returned nil result"))
 			return
 		}
 		if result.Err != nil {
 			target := result.Target
 			if target == "" {
-				target = getSendTarget(nc.Request.CustomParams, nc.Request.Sendtos)
+				target = GetSendTarget(nc.Request.CustomParams, nc.Request.Sendtos)
 			}
 			sender.NotifyRecord(ctx, events, notifyRuleId, notifyChannel.Name, target, result.Response, result.Err)
 		}
@@ -1039,7 +1039,8 @@ func mapKeys(m map[int64]struct{}) []int64 {
 	return lst
 }
 
-func getSendTarget(customParams map[string]string, sendtos []string) string {
+// GetSendTarget formats the target for a notification record.
+func GetSendTarget(customParams map[string]string, sendtos []string) string {
 	// 有规则参数时用参数生成目标：优先机器人名称，凭证只留后 4 位
 	if target := provider.NotifyTargetFromParams(customParams); target != "" {
 		return target

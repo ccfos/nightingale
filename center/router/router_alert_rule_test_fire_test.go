@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -455,9 +457,11 @@ func TestRedactSensitive(t *testing.T) {
 	}
 }
 
-// 同一 用户+业务组 10 秒内重复触发应被限流
+// A repeated fire by the same user in the same busi group within the
+// configured interval is rate limited.
 func TestAlertRuleTestFire_RateLimit(t *testing.T) {
 	rt, _, bgid := setupTestFire(t)
+	rt.Center.TestFire.MinInterval = time.Minute
 
 	form := AlertRuleTestFireForm{
 		SkipSend: true,
@@ -467,6 +471,135 @@ func TestAlertRuleTestFire_RateLimit(t *testing.T) {
 		t.Fatal("first call should succeed")
 	}
 	if _, panicked := callTestFire(t, rt, bgid, form); !panicked {
-		t.Fatal("second call within 10s should be rate limited")
+		t.Fatal("second call within the interval should be rate limited")
+	}
+}
+
+func TestTestFireAllow(t *testing.T) {
+	testFireMu.Lock()
+	testFireLastRun = map[string]time.Time{}
+	testFireMu.Unlock()
+
+	const interval = time.Minute
+	if !testFireAllow("1:1", interval) {
+		t.Fatal("first fire should be allowed")
+	}
+	if testFireAllow("1:1", interval) {
+		t.Fatal("second fire within the interval should be rejected")
+	}
+	if !testFireAllow("1:2", interval) {
+		t.Fatal("another busi group should not share the limit")
+	}
+
+	// Pretend the last fire happened before the interval.
+	testFireMu.Lock()
+	testFireLastRun["1:1"] = time.Now().Add(-2 * interval)
+	testFireMu.Unlock()
+	if !testFireAllow("1:1", interval) {
+		t.Fatal("fire after the interval should be allowed")
+	}
+}
+
+func TestTestFireMinInterval(t *testing.T) {
+	cases := []struct {
+		configured time.Duration
+		want       time.Duration
+	}{
+		{0, defaultTestFireMinInterval},
+		{-time.Second, defaultTestFireMinInterval},
+		{5 * time.Second, 5 * time.Second},
+	}
+	for _, tc := range cases {
+		rt := &Router{}
+		rt.Center.TestFire.MinInterval = tc.configured
+		if got := rt.testFireMinInterval(); got != tc.want {
+			t.Fatalf("configured %v: want %v, got %v", tc.configured, tc.want, got)
+		}
+	}
+}
+
+func TestRunTestFireNotifyPreparesBeforeRenderingAndFanout(t *testing.T) {
+	rt, nctx, _ := setupTestFire(t)
+	if err := nctx.DB.AutoMigrate(&models.NotifyChannelConfig{}, &models.MessageTemplate{}, &models.Configs{}); err != nil {
+		t.Fatal(err)
+	}
+	type message struct {
+		Content  string `json:"content"`
+		ImageKey string `json:"image"`
+	}
+	messages := make(chan message, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body message
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode notification: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		select {
+		case messages <- body:
+		default:
+			t.Error("unexpected extra notification")
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	ch := &models.NotifyChannelConfig{Ident: "callback", RequestType: "http", Enable: true,
+		ParamConfig: &models.NotifyParamConfig{UserInfo: &models.UserInfo{ContactKey: "email"}},
+		RequestConfig: &models.RequestConfig{
+			HTTPRequestConfig: &models.HTTPRequestConfig{URL: server.URL, Method: "POST", Timeout: 1000,
+				Headers: map[string]string{"Content-Type": "application/json"},
+				Request: models.RequestDetail{Body: `{"content":"{{$tpl.content}}","image":"{{$params.shot_image_key}}"}`}},
+		},
+	}
+	tpl := &models.MessageTemplate{Content: map[string]string{"content": "{{ $event.RuleName }}:{{ $event.RuleConfigJson.snapshot_pic_url }}"}}
+	if err := nctx.DB.Create(ch).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := nctx.DB.Create(tpl).Error; err != nil {
+		t.Fatal(err)
+	}
+	rt.UserCache = &memsto.UserCacheType{}
+	rt.UserCache.Set(map[int64]*models.User{1: {Id: 1, Email: "first@example.test"}, 2: {Id: 2, Email: "second@example.test"}}, 2, 1, 0, 0)
+
+	const ruleID = 7
+	rules := map[int64]*models.NotifyRule{ruleID: {ID: ruleID, Enable: true, NotifyConfigs: []models.NotifyConfig{{
+		ChannelID: ch.ID, TemplateID: tpl.ID, Severities: []int{1},
+		Params: map[string]any{"user_ids": []int64{1, 2}},
+	}}}}
+	cfg := &models.AlertRule{NotifyVersion: 1, NotifyRuleIds: []int64{ruleID}}
+	event := &models.AlertCurEvent{RuleName: "Test alert", Severity: 1, NotifyRuleIds: []int64{ruleID}}
+
+	prepares := 0
+	rt.TestFireNotifyPrepare = func(_ *ctx.Context, events []*models.AlertCurEvent, cfg *models.NotifyConfig,
+		channel *models.NotifyChannelConfig, client *http.Client) ([]*models.AlertCurEvent, *models.NotifyConfig, error) {
+		prepares++
+		if client == nil || channel.ID != ch.ID {
+			t.Fatalf("unexpected preparation context: channel=%d client=%v", channel.ID, client)
+		}
+		copyEvent := events[0].DeepCopy()
+		copyEvent.RuleConfigJson = map[string]any{"snapshot_pic_url": "uploaded"}
+		copyConfig := *cfg
+		copyConfig.Params = maps.Clone(cfg.Params)
+		copyConfig.Params["shot_image_key"] = "uploaded"
+		return []*models.AlertCurEvent{copyEvent}, &copyConfig, nil
+	}
+
+	rt.runTestFireNotify(cfg, event, true, "tester", rules)
+	if prepares != 0 || len(messages) != 0 {
+		t.Fatal("dry-run prepared or sent a notification")
+	}
+	stage := rt.runTestFireNotify(cfg, event, false, "tester", rules)
+	results, _ := stage.Data["results"].([]gin.H)
+	if len(results) != 1 || results[0]["sent"] != true || prepares != 1 || len(messages) != 2 {
+		t.Fatalf("results=%v preparations=%d deliveries=%d", results, prepares, len(messages))
+	}
+	for range 2 {
+		if got := <-messages; got.Content != "Test alert:uploaded" || got.ImageKey != "uploaded" {
+			t.Fatalf("unexpected delivery: %+v", got)
+		}
+	}
+	if event.RuleConfigJson != nil || rules[ruleID].NotifyConfigs[0].Params["shot_image_key"] != nil {
+		t.Fatal("preparation modified the original event or notify config")
 	}
 }

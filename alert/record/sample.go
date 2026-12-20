@@ -110,6 +110,10 @@ func labelsToLabelsProto(labels model.Metric, rule *models.RecordingRule) (resul
 	if len(rule.AppendTagsJSON) != 0 {
 		for _, v := range rule.AppendTagsJSON {
 			index := strings.Index(v, "=")
+			// A tag without "=" can be stored by batch field updates, which skip Verify.
+			if index < 0 {
+				continue
+			}
 			if model.LabelNameRE.MatchString(v[:index]) {
 				result = append(result, prompb.Label{
 					Name:  v[:index],

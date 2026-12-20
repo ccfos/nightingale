@@ -39,6 +39,16 @@ func decryptConfig(config *ConfigType, cryptoKey string) error {
 		config.HTTP.APIForAgent.BasicAuth[k] = decryptPwd
 	}
 
+	if config.HTTP.ExposeMetrics {
+		for username, password := range config.HTTP.MetricsBasicAuth {
+			decrypted, err := secu.DealWithDecrypt(password, cryptoKey)
+			if err != nil {
+				return fmt.Errorf("failed to decrypt HTTP.MetricsBasicAuth password: %w", err)
+			}
+			config.HTTP.MetricsBasicAuth[username] = decrypted
+		}
+	}
+
 	for i, v := range config.Pushgw.Writers {
 		decryptWriterPwd, err := secu.DealWithDecrypt(v.BasicAuthPass, cryptoKey)
 		if err != nil {
