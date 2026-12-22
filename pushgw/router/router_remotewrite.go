@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/ccfos/nightingale/v6/pkg/ginx"
+	"github.com/ccfos/nightingale/v6/pushgw/pconf"
 	"github.com/ccfos/nightingale/v6/pushgw/pstat"
 	"github.com/gin-gonic/gin"
 	"github.com/gogo/protobuf/proto"
@@ -128,6 +129,18 @@ func duplicateLabelKey(series *prompb.TimeSeries) bool {
 	return false
 }
 
+func (rt *Router) readRemoteWrite(body io.Reader) ([]prompb.TimeSeries, error) {
+	if rt.Pushgw.WriterOpt.Engine == pconf.EngineBlock {
+		return decodeSeries(body)
+	}
+
+	req, err := DecodeWriteRequest(body)
+	if err != nil {
+		return nil, err
+	}
+	return req.Timeseries, nil
+}
+
 func (rt *Router) remoteWrite(c *gin.Context) {
 	if err := rt.Writers.OverLimit(); err != nil {
 		logger.Warning(err)
@@ -136,13 +149,13 @@ func (rt *Router) remoteWrite(c *gin.Context) {
 		return
 	}
 
-	req, err := DecodeWriteRequest(c.Request.Body)
+	series, err := rt.readRemoteWrite(c.Request.Body)
 	if err != nil {
 		c.String(http.StatusBadRequest, err.Error())
 		return
 	}
 
-	count := len(req.Timeseries)
+	count := len(series)
 
 	if count == 0 {
 		c.String(200, "")
@@ -157,14 +170,14 @@ func (rt *Router) remoteWrite(c *gin.Context) {
 	)
 
 	for i := 0; i < count; i++ {
-		if duplicateLabelKey(&req.Timeseries[i]) {
+		if duplicateLabelKey(&series[i]) {
 			continue
 		}
 
-		ident, insertTarget := extractIdentFromTimeSeries(&req.Timeseries[i], ignoreIdent, ignoreHost, rt.Pushgw.IdentMetrics)
+		ident, insertTarget := extractIdentFromTimeSeries(&series[i], ignoreIdent, ignoreHost, rt.Pushgw.IdentMetrics)
 		if len(ident) > 0 {
 			// enrich host labels
-			batch.enrich(&req.Timeseries[i], ident)
+			batch.enrich(&series[i], ident)
 		}
 
 		if rt.Pushgw.GetHeartbeatFromMetric && insertTarget {
@@ -173,7 +186,7 @@ func (rt *Router) remoteWrite(c *gin.Context) {
 			registerIdent(ids, ident)
 		}
 
-		batch.add(&req.Timeseries[i])
+		batch.add(&series[i])
 	}
 
 	if err := batch.push(); err != nil {

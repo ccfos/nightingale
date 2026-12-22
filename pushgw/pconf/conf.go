@@ -49,9 +49,18 @@ type Pushgw struct {
 	KafkaWriters     []KafkaWriterOptions
 }
 
+const (
+	EngineLegacy = "legacy"
+	EngineBlock  = "block"
+)
+
 type WriterGlobalOpt struct {
+	// Engine selects how samples are queued and sent, "legacy" (default) or "block".
+	// legacy queues single series; block encodes them on arrival and queues compressed blocks per writer.
+	Engine string
+
 	QueueMaxSize            int
-	QueuePopSize            int
+	QueuePopSize            int     // max series per write request
 	QueueNumber             int     // 每个 writer 固定数量的队列
 	QueueWaterMark          float64 // 队列将满，开始丢弃数据的水位，比如 0.8
 	AllQueueMaxSize         int64   // 自动计算得到，无需配置
@@ -59,12 +68,19 @@ type WriterGlobalOpt struct {
 	RetryCount              int
 	RetryInterval           int64
 	OverLimitStatusCode     int
+
+	// The options below are only used by the block engine, which ignores QueueMaxSize and QueueWaterMark.
+
+	MaxBlockBytes   int   // max size of a write request before compression
+	FlushIntervalMs int64 // how long to wait for a block to fill up
+	MaxQueueBytes   int64 // max compressed bytes queued per writer
 }
 
 type WriterOptions struct {
 	Url           string
 	BasicAuthUser string
 	BasicAuthPass string
+	Concurrency   int  // number of concurrent requests of the block engine
 	AsyncWrite    bool // 如果有多个转发 writer，对应不重要的 writer，可以设置为 true，异步转发提供转发效率
 
 	Timeout               int64
@@ -106,6 +122,8 @@ type KafkaWriterOptions struct {
 	Version string
 	Timeout int64
 
+	Concurrency int // number of concurrent sends of the block engine
+
 	SASL *SASLConfig
 
 	WriteRelabels []*RelabelConfig
@@ -124,7 +142,51 @@ type RelabelConfig struct {
 	Action        string `json:"action"`
 }
 
+// preCheckBlockEngine fills in the defaults of the block engine. It runs before the
+// common defaults, some of which differ.
+func (p *Pushgw) preCheckBlockEngine() {
+	if p.WriterOpt.QueuePopSize <= 0 {
+		p.WriterOpt.QueuePopSize = 10000
+	}
+
+	if p.WriterOpt.MaxBlockBytes <= 0 {
+		p.WriterOpt.MaxBlockBytes = 4 * 1024 * 1024
+	}
+
+	if p.WriterOpt.FlushIntervalMs <= 0 {
+		p.WriterOpt.FlushIntervalMs = 1000
+	}
+
+	if p.WriterOpt.MaxQueueBytes <= 0 {
+		// larger machines serve more agents and have more memory
+		p.WriterOpt.MaxQueueBytes = min(max(int64(runtime.NumCPU())*32, 128), 2048) * 1024 * 1024
+	}
+
+	concurrency := min(max(4*runtime.NumCPU(), 16), 64)
+	for i := range p.Writers {
+		if p.Writers[i].Concurrency <= 0 {
+			p.Writers[i].Concurrency = concurrency
+		}
+		if p.Writers[i].MaxIdleConnsPerHost <= 0 {
+			p.Writers[i].MaxIdleConnsPerHost = p.Writers[i].Concurrency
+		}
+	}
+	for i := range p.KafkaWriters {
+		if p.KafkaWriters[i].Concurrency <= 0 {
+			p.KafkaWriters[i].Concurrency = concurrency
+		}
+	}
+}
+
 func (p *Pushgw) PreCheck() {
+	switch p.WriterOpt.Engine {
+	case "", EngineLegacy:
+	case EngineBlock:
+		p.preCheckBlockEngine()
+	default:
+		log.Fatalf("unknown Pushgw.WriterOpt.Engine: %q, must be %q or %q", p.WriterOpt.Engine, EngineLegacy, EngineBlock)
+	}
+
 	if p.UpdateTargetRetryCount <= 0 {
 		p.UpdateTargetRetryCount = 3
 	}
