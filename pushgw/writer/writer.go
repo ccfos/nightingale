@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -323,6 +324,7 @@ type WritersType struct {
 	// （QueueNumber，默认 NumCPU）缩放；故障时每个在途 goroutine 持有 ~1MB 缓冲直到重试
 	// 结束，该值同时是故障 backend 的内存堆积上限，配太大（如上万）会有 OOM 风险
 	pushConcurrencyLimit int64
+	nextQueue            atomic.Uint64
 	sync.RWMutex
 }
 
@@ -437,11 +439,41 @@ func (ws *WritersType) cleanExpiredQueues(now int64) {
 }
 
 func (ws *WritersType) PushSample(queueid string, v interface{}) error {
+	ws.pushToQueue(queueid, []interface{}{v})
+	return nil
+}
+
+// PushBatch queues the series of one request. The caller must not use them afterwards.
+func (ws *WritersType) PushBatch(series []prompb.TimeSeries) error {
+	if len(series) == 0 {
+		return nil
+	}
+
+	items := make([]interface{}, len(series))
+	for i := range series {
+		items[i] = series[i]
+	}
+
+	queueid := ws.nextQueue.Add(1) % uint64(ws.pushgw.WriterOpt.QueueNumber)
+	ws.pushToQueue(strconv.FormatUint(queueid, 10), items)
+	return nil
+}
+
+// OverLimit returns an error if new samples have to be rejected because too many are queued.
+func (ws *WritersType) OverLimit() error {
+	curLen := ws.AllQueueLen.Load().(int64)
+	if curLen > ws.pushgw.WriterOpt.AllQueueMaxSize {
+		return fmt.Errorf("write queue full, metric count over limit: %d", curLen)
+	}
+	return nil
+}
+
+func (ws *WritersType) pushToQueue(queueid string, items []interface{}) {
 	ws.RLock()
 	queue := ws.queues[queueid]
 	var succ bool
 	if queue != nil {
-		succ = queue.push(v)
+		succ = queue.push(items)
 		ws.RUnlock()
 	} else {
 		ws.RUnlock()
@@ -456,20 +488,18 @@ func (ws *WritersType) PushSample(queueid string, v interface{}) error {
 			go ws.ReportQueueStats(queueid, queue)
 			go ws.StartConsumer(queue)
 		}
-		succ = queue.push(v)
+		succ = queue.push(items)
 		ws.Unlock()
 	}
 	if !succ {
-		logger.Warningf("Write channel(%s) full, current channel size: %d, item: %+v", queueid, queue.list.Len(), v)
-		pstat.CounterPushQueueErrorTotal.WithLabelValues(queueid).Inc()
+		logger.Warningf("Write channel(%s) full, current channel size: %d, dropped: %d, first item: %+v", queueid, queue.list.Len(), len(items), items[0])
+		pstat.CounterPushQueueErrorTotal.WithLabelValues(queueid).Add(float64(len(items)))
 	}
-
-	return nil
 }
 
-func (queue *IdentQueue) push(v interface{}) bool {
+func (queue *IdentQueue) push(items []interface{}) bool {
 	queue.ts.Store(time.Now().Unix())
-	return queue.list.PushFront(v)
+	return queue.list.PushFrontBatch(items)
 }
 
 type Writer interface {

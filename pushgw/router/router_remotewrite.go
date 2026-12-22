@@ -2,11 +2,9 @@ package router
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"net/http"
 	"sync"
-	"sync/atomic"
 
 	"github.com/ccfos/nightingale/v6/pkg/ginx"
 	"github.com/ccfos/nightingale/v6/pushgw/pstat"
@@ -131,9 +129,7 @@ func duplicateLabelKey(series *prompb.TimeSeries) bool {
 }
 
 func (rt *Router) remoteWrite(c *gin.Context) {
-	curLen := rt.Writers.AllQueueLen.Load().(int64)
-	if curLen > rt.Pushgw.WriterOpt.AllQueueMaxSize {
-		err := fmt.Errorf("write queue full, metric count over limit: %d", curLen)
+	if err := rt.Writers.OverLimit(); err != nil {
 		logger.Warning(err)
 		pstat.CounterPushQueueOverLimitTotal.Inc()
 		c.String(rt.Pushgw.WriterOpt.OverLimitStatusCode, err.Error())
@@ -153,12 +149,11 @@ func (rt *Router) remoteWrite(c *gin.Context) {
 		return
 	}
 
-	queueid := fmt.Sprint(atomic.AddUint64(&globalCounter, 1) % uint64(rt.Pushgw.WriterOpt.QueueNumber))
-
 	var (
 		ignoreIdent = ginx.QueryBool(c, "ignore_ident", false)
 		ignoreHost  = ginx.QueryBool(c, "ignore_host", true) // 默认值改成 true，要不然答疑成本太高。发版的时候通知 telegraf 用户，让他们设置 ignore_host=false
 		ids         = make(map[string]struct{})
+		batch       = rt.newIngestBatch(c, count)
 	)
 
 	for i := 0; i < count; i++ {
@@ -169,25 +164,21 @@ func (rt *Router) remoteWrite(c *gin.Context) {
 		ident, insertTarget := extractIdentFromTimeSeries(&req.Timeseries[i], ignoreIdent, ignoreHost, rt.Pushgw.IdentMetrics)
 		if len(ident) > 0 {
 			// enrich host labels
-			target, has := rt.TargetCache.Get(ident)
-			if has {
-				rt.AppendLabels(&req.Timeseries[i], target, rt.BusiGroupCache)
-			}
-
-			pstat.CounterSampleReceivedByIdent.Inc(ident)
+			batch.enrich(&req.Timeseries[i], ident)
 		}
 
 		if rt.Pushgw.GetHeartbeatFromMetric && insertTarget {
 			// has ident tag or agent_hostname tag
 			// register host in table target
-			ids[ident] = struct{}{}
+			registerIdent(ids, ident)
 		}
 
-		err = rt.ForwardToQueue(c.ClientIP(), queueid, &req.Timeseries[i])
-		if err != nil {
-			c.String(rt.Pushgw.WriterOpt.OverLimitStatusCode, err.Error())
-			return
-		}
+		batch.add(&req.Timeseries[i])
+	}
+
+	if err := batch.push(); err != nil {
+		c.String(rt.Pushgw.WriterOpt.OverLimitStatusCode, err.Error())
+		return
 	}
 
 	pstat.CounterSampleTotal.WithLabelValues("prometheus").Add(float64(count))

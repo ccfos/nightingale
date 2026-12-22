@@ -223,6 +223,12 @@ func (p *Pushgw) PreCheck() {
 			p.Writers[index].TLSHandshakeTimeout = 30000
 		}
 
+		// Go keeps only 2 idle connections per host by default, which makes the
+		// concurrent senders reconnect all the time.
+		if p.Writers[index].MaxIdleConnsPerHost <= 0 {
+			p.Writers[index].MaxIdleConnsPerHost = p.WriterOpt.QueueNumber
+		}
+
 		for _, relabel := range p.Writers[index].WriteRelabels {
 			if relabel.Regex == "" {
 				relabel.Regex = "(.*)"

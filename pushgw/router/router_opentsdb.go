@@ -6,7 +6,6 @@ import (
 	"io/ioutil"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/ccfos/nightingale/v6/pushgw/pstat"
@@ -163,14 +162,13 @@ func (rt *Router) openTSDBPut(c *gin.Context) {
 		return
 	}
 
-	queueid := fmt.Sprint(atomic.AddUint64(&globalCounter, 1) % uint64(rt.Pushgw.WriterOpt.QueueNumber))
-
 	var (
-		succ int
-		fail int
-		msg  = "received"
-		ts   = time.Now().Unix()
-		ids  = make(map[string]struct{})
+		succ  int
+		fail  int
+		msg   = "received"
+		ts    = time.Now().Unix()
+		ids   = make(map[string]struct{})
+		batch = rt.newIngestBatch(c, len(arr))
 	)
 
 	for i := 0; i < len(arr); i++ {
@@ -197,25 +195,20 @@ func (rt *Router) openTSDBPut(c *gin.Context) {
 		if has {
 			if rt.Pushgw.GetHeartbeatFromMetric {
 				// register host
-				ids[host] = struct{}{}
+				registerIdent(ids, host)
 			}
 
 			// fill tags
-			target, has := rt.TargetCache.Get(host)
-			if has {
-				rt.AppendLabels(pt, target, rt.BusiGroupCache)
-			}
-
-			pstat.CounterSampleReceivedByIdent.Inc(host)
+			batch.enrich(pt, host)
 		}
 
-		err = rt.ForwardToQueue(c.ClientIP(), queueid, pt)
-		if err != nil {
-			c.String(rt.Pushgw.WriterOpt.OverLimitStatusCode, err.Error())
-			return
-		}
-
+		batch.add(pt)
 		succ++
+	}
+
+	if err := batch.push(); err != nil {
+		c.String(rt.Pushgw.WriterOpt.OverLimitStatusCode, err.Error())
+		return
 	}
 
 	if succ > 0 {
