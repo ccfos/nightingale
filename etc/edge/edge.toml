@@ -103,6 +103,21 @@ ForceUseServerTS = true
 # [Pushgw.WriterOpt]
 # QueueMaxSize = 1000000
 # QueuePopSize = 1000
+# how samples are queued and sent: legacy (default) or block. block encodes
+# samples on arrival and sends large compressed requests to every writer
+# independently and concurrently, which needs much less CPU and is not limited
+# by the latency of the TSDB. ForceUseServerTS then uses the time of arrival
+# Engine = "block"
+# the options below only apply to the block engine, where QueuePopSize is the
+# max number of series per request (default 10000) and QueueMaxSize is unused
+# max size of a request before compression
+# MaxBlockBytes = 4194304
+# how long samples wait for a request to fill up, unit: ms
+# FlushIntervalMs = 1000
+# max compressed bytes queued per writer, default: 32MiB per CPU core, at least
+# 128MiB and at most 2GiB. when a writer without AsyncWrite reaches it, new
+# samples are rejected
+# MaxQueueBytes = 268435456
 
 [[Pushgw.Writers]] 
 # Url = "http://127.0.0.1:8480/insert/0/prometheus/api/v1/write"
@@ -123,6 +138,9 @@ KeepAlive = 30000
 MaxConnsPerHost = 0
 MaxIdleConns = 100
 MaxIdleConnsPerHost = 100
+# concurrent requests of the block engine, default: 4 per CPU core, at least 16
+# and at most 64. needed: samples per second * latency / samples per request
+# Concurrency = 16
 ## Optional TLS Config
 # UseTLS = false
 # TLSCA = "/etc/n9e/ca.pem"
