@@ -173,7 +173,8 @@ func (rt *Router) alertMuteDel(c *gin.Context) {
 	ginx.BindJSON(c, &f)
 	f.Verify()
 
-	ginx.NewRender(c).Message(models.AlertMuteDel(rt.Ctx, f.Ids))
+	// param(busiGroupId) for protect
+	ginx.NewRender(c).Message(models.AlertMuteDel(rt.Ctx, f.Ids, ginx.UrlParamInt64(c, "id")))
 }
 
 // alertMuteGet returns the alert mute by ID
@@ -253,9 +254,13 @@ func (rt *Router) alertMutePutFields(c *gin.Context) {
 		ginx.Bomb(http.StatusBadRequest, "fields empty")
 	}
 
+	rt.batchFieldsCheck(c, &models.AlertMute{}, f.Fields)
+
 	f.Fields["update_by"] = c.MustGet("username").(string)
 	f.Fields["update_at"] = time.Now().Unix()
 
+	mutes := make([]*models.AlertMute, 0, len(f.Ids))
+	bgids := make([]int64, 0, len(f.Ids))
 	for i := 0; i < len(f.Ids); i++ {
 		am, err := models.AlertMuteGetById(rt.Ctx, f.Ids[i])
 		ginx.Dangerous(err)
@@ -264,6 +269,12 @@ func (rt *Router) alertMutePutFields(c *gin.Context) {
 			continue
 		}
 
+		mutes = append(mutes, am)
+		bgids = append(bgids, am.GroupId)
+	}
+	rt.bgrwChecks(c, bgids)
+
+	for _, am := range mutes {
 		am.FE2DB()
 		ginx.Dangerous(am.UpdateFieldsMap(rt.Ctx, f.Fields))
 	}

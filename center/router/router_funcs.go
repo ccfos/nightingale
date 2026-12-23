@@ -2,6 +2,7 @@ package router
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/ccfos/nightingale/v6/pkg/ginx"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 const defaultLimit = 300
@@ -132,6 +134,23 @@ type idsForm struct {
 func (f idsForm) Verify() {
 	if len(f.Ids) == 0 {
 		ginx.Bomb(http.StatusBadRequest, "ids empty")
+	}
+}
+
+// batchFieldsCheck rejects batch updates of the columns that identify a row or
+// tell which busi group owns it. gorm takes both column names and Go field
+// names as map keys and writes an unknown key as a raw identifier, so the keys
+// are resolved through the schema instead of being compared as strings.
+func (rt *Router) batchFieldsCheck(c *gin.Context, model interface{}, fields map[string]interface{}) {
+	stmt := &gorm.Statement{DB: models.DB(rt.Ctx)}
+	ginx.Dangerous(stmt.Parse(model))
+
+	readonly := []string{"id", "group_id", "create_at", "create_by"}
+	for name := range fields {
+		field := stmt.Schema.LookUpField(name)
+		if field == nil || slices.Contains(readonly, field.DBName) {
+			bombI18n(c, http.StatusBadRequest, "field %s can not be updated in batch", name)
+		}
 	}
 }
 

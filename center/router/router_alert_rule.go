@@ -530,6 +530,8 @@ func (rt *Router) alertRulePutFields(c *gin.Context) {
 	updateBy := c.MustGet("username").(string)
 	updateAt := time.Now().Unix()
 
+	rules := make([]*models.AlertRule, 0, len(f.Ids))
+	bgids := make([]int64, 0, len(f.Ids))
 	for i := 0; i < len(f.Ids); i++ {
 		ar, err := models.AlertRuleGetById(rt.Ctx, f.Ids[i])
 		ginx.Dangerous(err)
@@ -538,6 +540,12 @@ func (rt *Router) alertRulePutFields(c *gin.Context) {
 			continue
 		}
 
+		rules = append(rules, ar)
+		bgids = append(bgids, ar.GroupId)
+	}
+	rt.bgrwChecks(c, bgids)
+
+	for _, ar := range rules {
 		// 特殊 action 会在原有内容基础上做合并/追加/删除，处理完后必须跳过下面的通用字段写入，
 		// 否则通用流程会用本次提交的原始内容再覆盖一次，导致上面的合并结果丢失（新增变覆盖、删除变只留删除项）。
 		switch f.Action {
@@ -601,6 +609,7 @@ func (rt *Router) alertRulePutFields(c *gin.Context) {
 
 		default:
 			// 通用字段整体覆盖（对应前端 cover 模式及无特殊 action 的普通批量更新）
+			rt.batchFieldsCheck(c, ar, f.Fields)
 			for k, v := range f.Fields {
 				// 检查 v 是否为各种切片类型
 				switch v.(type) {
@@ -805,6 +814,13 @@ func (rt *Router) cloneToMachine(c *gin.Context) {
 
 	alertRules, err := models.AlertRuleGetsByIds(rt.Ctx, f.Ids)
 	ginx.Dangerous(err)
+
+	// The cloned rules are saved to the busi group of their source rule.
+	bgids := make([]int64, 0, len(alertRules))
+	for i := range alertRules {
+		bgids = append(bgids, alertRules[i].GroupId)
+	}
+	rt.bgrwChecks(c, bgids)
 
 	re := regexp.MustCompile(`ident\s*=\s*\\".*?\\"`)
 
