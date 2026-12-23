@@ -95,9 +95,9 @@ func NewDorisWithSettings(ctx context.Context, settings interface{}) (*Doris, er
 	return newest, nil
 }
 
-func (d *Doris) resolveCreds(useInternal bool) (user, password string, usedInternal bool) {
+func (d *Doris) resolveCreds(useSystem bool) (user, password string, usedSystem bool) {
 	userWrite := strings.TrimSpace(d.UserWrite)
-	if !useInternal || userWrite == "" {
+	if !useSystem || userWrite == "" {
 		return d.User, d.Password, false
 	}
 	if userWrite == d.User && d.PasswordWrite == d.Password {
@@ -134,11 +134,11 @@ func (d *Doris) formatDSN(user, password, database string) string {
 }
 
 func (d *Doris) dsnForCtx(ctx context.Context, database string) string {
-	user, password, _ := d.resolveCreds(types.UseInternalUser(ctx))
+	user, password, _ := d.resolveCreds(types.UseSystemUser(ctx))
 	return d.formatDSN(user, password, database)
 }
 
-func (d *Doris) newConnWithCreds(ctx context.Context, database string, useInternal bool) (*sql.DB, error) {
+func (d *Doris) newConnWithCreds(ctx context.Context, database string, useSystem bool) (*sql.DB, error) {
 	if len(d.Addr) == 0 {
 		return nil, errors.New("empty fe-node addr")
 	}
@@ -148,7 +148,7 @@ func (d *Doris) newConnWithCreds(ctx context.Context, database string, useIntern
 		}
 	}
 
-	user, password, usedInternal := d.resolveCreds(useInternal)
+	user, password, usedSystem := d.resolveCreds(useSystem)
 
 	var keys []string
 	keys = append(keys, d.Addr)
@@ -168,7 +168,7 @@ func (d *Doris) newConnWithCreds(ctx context.Context, database string, useIntern
 	}
 
 	maxIdleConns, maxOpenConns, connMaxLifetime := d.effectivePoolConfig()
-	if usedInternal {
+	if usedSystem {
 		maxIdleConns = min(maxIdleConns, max(maxIdleConns/2, 5))
 		maxOpenConns = min(maxOpenConns, max(maxOpenConns/2, 20))
 	}
@@ -190,20 +190,20 @@ func (d *Doris) NewConn(ctx context.Context, database string) (*sql.DB, error) {
 	return d.newConnWithCreds(ctx, database, false)
 }
 
-// NewInternalConn establishes a connection to Doris using the internal/system user
+// NewSystemConn establishes a connection to Doris using the system user
 // when configured, falling back to the query user otherwise.
-func (d *Doris) NewInternalConn(ctx context.Context, database string) (*sql.DB, error) {
+func (d *Doris) NewSystemConn(ctx context.Context, database string) (*sql.DB, error) {
 	return d.newConnWithCreds(ctx, database, true)
 }
 
 // NewWriteConn establishes a connection to Doris for write/DDL operations using
-// the internal/system user when configured, falling back to the query user otherwise.
+// the system user when configured, falling back to the query user otherwise.
 func (d *Doris) NewWriteConn(ctx context.Context, database string) (*sql.DB, error) {
 	return d.newConnWithCreds(ctx, database, true)
 }
 
 func (d *Doris) connForCtx(ctx context.Context, database string) (*sql.DB, error) {
-	return d.newConnWithCreds(ctx, database, types.UseInternalUser(ctx))
+	return d.newConnWithCreds(ctx, database, types.UseSystemUser(ctx))
 }
 
 // createTimeoutContext creates a context with timeout based on Doris configuration
