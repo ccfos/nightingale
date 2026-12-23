@@ -58,10 +58,10 @@ func TestDualUser_ConnRoutingAndPoolLimits(t *testing.T) {
 		require.NotSame(t, qDB, sDB)
 		require.Same(t, sDB, wDB)
 		require.Equal(t, 100, qDB.Stats().MaxOpenConnections)
-		require.Equal(t, 50, sDB.Stats().MaxOpenConnections)
+		require.Equal(t, 100, sDB.Stats().MaxOpenConnections)
 	})
 
-	t.Run("system pool enforces minimum 20 max open connections", func(t *testing.T) {
+	t.Run("system pool uses configured MaxOpenConns directly", func(t *testing.T) {
 		d := &Doris{
 			Addr:         "127.0.0.1:1",
 			User:         "query_" + t.Name(),
