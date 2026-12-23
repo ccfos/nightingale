@@ -102,6 +102,10 @@ func (l *LabelBuilder) labels() []prompb.Label {
 	return ls
 }
 
+// maxLabelsToScan bounds the quadratic scan of hasDuplicateName, which is only cheaper than
+// building a map for few labels.
+const maxLabelsToScan = 64
+
 // hasDuplicateName reports whether two labels share a name.
 func hasDuplicateName(ls []prompb.Label) bool {
 	for i := range ls {
@@ -115,9 +119,10 @@ func hasDuplicateName(ls []prompb.Label) bool {
 }
 
 // keepLabels returns the labels of a series that passed a filter action. They are returned
-// as is, without building a map and sorting, unless duplicate names have to be merged.
+// as is, without building a map and sorting, unless duplicate names have to be merged or
+// there are too many labels to look for them.
 func keepLabels(lset []prompb.Label) []prompb.Label {
-	if hasDuplicateName(lset) {
+	if len(lset) > maxLabelsToScan || hasDuplicateName(lset) {
 		return newBuilder(lset).labels()
 	}
 	return lset

@@ -13,7 +13,6 @@ import (
 	"github.com/gogo/protobuf/proto"
 	"github.com/golang/snappy"
 	"github.com/prometheus/prometheus/prompb"
-	"github.com/toolkits/pkg/logger"
 )
 
 func extractMetricFromTimeSeries(s *prompb.TimeSeries) string {
@@ -143,8 +142,6 @@ func (rt *Router) readRemoteWrite(body io.Reader) ([]prompb.TimeSeries, error) {
 
 func (rt *Router) remoteWrite(c *gin.Context) {
 	if err := rt.Writers.OverLimit(); err != nil {
-		logger.Warning(err)
-		pstat.CounterPushQueueOverLimitTotal.Inc()
 		c.String(rt.Pushgw.WriterOpt.OverLimitStatusCode, err.Error())
 		return
 	}

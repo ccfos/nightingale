@@ -69,6 +69,19 @@ func TestRelabel_FilterActionsKeepTheSameSeriesAsRebuilding(t *testing.T) {
 	}
 }
 
+func TestRelabel_FilterMergesDuplicatesAmongManyLabels(t *testing.T) {
+	var labels []prompb.Label
+	for i := 0; i <= maxLabelsToScan; i++ {
+		labels = append(labels, prompb.Label{Name: "l" + strconv.Itoa(i), Value: "old"})
+	}
+	cfg := &pconf.RelabelConfig{Action: Keep, SourceLabels: model.LabelNames{"l1"}, RegexCompiled: regexp.MustCompile("^old$")}
+	require.ElementsMatch(t, labels, relabel(labels, cfg))
+
+	got := relabel(append(labels, prompb.Label{Name: "l0", Value: "new"}), cfg)
+	require.Len(t, got, len(labels))
+	require.Equal(t, "new", getValue(got, "l0"))
+}
+
 func TestRelabel_FilterKeepsLabelOrder(t *testing.T) {
 	labels := []prompb.Label{{Name: "z", Value: "1"}, {Name: "a", Value: "2"}, {Name: "m", Value: "3"}}
 	got := relabel(labels, &pconf.RelabelConfig{Action: Keep, SourceLabels: model.LabelNames{"a"}, RegexCompiled: regexp.MustCompile("^2$")})

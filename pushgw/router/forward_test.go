@@ -217,10 +217,25 @@ func TestRemoteWrite_BlockEngineRejectsRequestsWhileACriticalBackendIsDown(t *te
 	for ; accepted < 1000; accepted++ {
 		if resp := ingest(t, rt.remoteWrite, "/ingest", body, ""); resp.Code != http.StatusOK {
 			require.Equal(t, 499, resp.Code)
+			require.Equal(t, "write queue full", resp.Body.String(), "clients do not see the address of the backend")
 			break
 		}
 	}
 	require.Greater(t, accepted, 10)
+
+	for name, tt := range map[string]struct {
+		handler gin.HandlerFunc
+		body    string
+	}{
+		"remote write": {rt.remoteWrite, string(body)},
+		"opentsdb":     {rt.openTSDBPut, fmt.Sprintf(`[{"metric":"a","timestamp":%d,"value":1,"tags":{"x":"y"}}]`, time.Now().Unix())},
+		"openfalcon":   {rt.falconPush, fmt.Sprintf(`[{"metric":"a","endpoint":"e","timestamp":%d,"value":1}]`, time.Now().Unix())},
+		"datadog":      {rt.datadogSeries, fmt.Sprintf(`{"series":[{"metric":"a","host":"h","points":[[%d,1]]}]}`, time.Now().Unix())},
+	} {
+		before := testutil.ToFloat64(pstat.CounterPushQueueOverLimitTotal)
+		require.Equal(t, 499, ingest(t, tt.handler, "/ingest", []byte(tt.body), "").Code, name)
+		require.Equal(t, before+1, testutil.ToFloat64(pstat.CounterPushQueueOverLimitTotal), name)
+	}
 	require.Less(t, accepted, 1000, "the queue is bounded")
 	require.Less(t, testutil.ToFloat64(pstat.GaugeQueueBytes.WithLabelValues(broken.URL)), 2100.0)
 	require.Eventually(t, func() bool { return len(other.sorted()) == accepted }, 5*time.Second, 10*time.Millisecond,

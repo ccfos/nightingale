@@ -143,13 +143,17 @@ func (b *ingestBatch) add(pt *prompb.TimeSeries) {
 	b.series = append(b.series, *pt)
 }
 
-// push hands the batch over to the writers.
+// push hands the batch over to the writers. The idents are only counted if it is accepted,
+// because clients repeat rejected requests.
 func (b *ingestBatch) push() error {
+	if err := b.rt.Writers.PushBatch(b.series); err != nil {
+		return err
+	}
+
 	for ident, entry := range b.idents {
 		pstat.CounterSampleReceivedByIdent.Add(ident, entry.samples)
 	}
-
-	return b.rt.Writers.PushBatch(b.series)
+	return nil
 }
 
 // registerIdent adds ident to ids, which outlive the request. The ident is copied because

@@ -486,6 +486,7 @@ func (ws *WritersType) PushBatch(series []prompb.TimeSeries) error {
 }
 
 // OverLimit returns an error if new samples have to be rejected because too many are queued.
+// It logs and counts the rejection. The error is meant to be sent to the client.
 func (ws *WritersType) OverLimit() error {
 	if ws.engine != nil {
 		return ws.engine.overLimit()
@@ -493,7 +494,10 @@ func (ws *WritersType) OverLimit() error {
 
 	curLen := ws.AllQueueLen.Load().(int64)
 	if curLen > ws.pushgw.WriterOpt.AllQueueMaxSize {
-		return fmt.Errorf("write queue full, metric count over limit: %d", curLen)
+		pstat.CounterPushQueueOverLimitTotal.Inc()
+		err := fmt.Errorf("write queue full, metric count over limit: %d", curLen)
+		logger.Warning(err)
+		return err
 	}
 	return nil
 }

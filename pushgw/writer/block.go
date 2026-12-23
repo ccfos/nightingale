@@ -1,7 +1,7 @@
 package writer
 
 import (
-	"fmt"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -129,11 +129,16 @@ func newBlockEngine(pushgw pconf.Pushgw, backends map[string]Writer) *blockEngin
 	return e
 }
 
-// overLimit returns an error if the queue of a critical backend is full.
+var errQueueFull = errors.New("write queue full")
+
+// overLimit returns an error if the queue of a critical backend is full. The error does not
+// name the backend, because it is sent to the client and the URL may contain credentials.
 func (e *blockEngine) overLimit() error {
 	for _, q := range e.queues {
 		if size := q.bytes.Load(); q.critical && size >= q.maxBytes {
-			return fmt.Errorf("write queue full, backend: %s, queued bytes over limit: %d", q.key, size)
+			pstat.CounterPushQueueOverLimitTotal.Inc()
+			logger.Warningf("write queue full, backend: %s, queued bytes over limit: %d", q.key, size)
+			return errQueueFull
 		}
 	}
 	return nil
