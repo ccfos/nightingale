@@ -319,8 +319,9 @@ func (rt *Router) tryRunEventProcessor(c *gin.Context) {
 		ginx.Bomb(200, "get processor err: %+v", err)
 	}
 	wfCtx := &models.WorkflowContext{
-		Event: event,
-		Vars:  make(map[string]interface{}),
+		Event:    event,
+		Vars:     make(map[string]interface{}),
+		Metadata: map[string]string{"trigger_mode": models.TriggerModeAPI},
 	}
 	wfCtx, res, err := processor.Process(rt.Ctx, wfCtx)
 	if err != nil {
@@ -364,8 +365,9 @@ func (rt *Router) tryRunEventProcessorByNotifyRule(c *gin.Context) {
 	}
 
 	wfCtx := &models.WorkflowContext{
-		Event: event,
-		Vars:  make(map[string]interface{}),
+		Event:    event,
+		Vars:     make(map[string]interface{}),
+		Metadata: map[string]string{"trigger_mode": models.TriggerModeAPI},
 	}
 	for _, pl := range pipelines {
 		for _, p := range pl.ProcessorConfigs {

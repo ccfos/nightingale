@@ -34,3 +34,36 @@ func TestReadOnlyEnforcedDefaultsOff(t *testing.T) {
 		t.Error("EnforceReadOnly=true must enforce read-only")
 	}
 }
+
+func TestUseInternalUserDefaultsOff(t *testing.T) {
+	if UseInternalUser(context.Background()) {
+		t.Error("bare context must not use internal user")
+	}
+
+	ctx := WithCallContext(context.Background(), CallContext{
+		DatasourceID: 3,
+		Operator:     "alice",
+	})
+	if UseInternalUser(ctx) {
+		t.Error("human query context must not use internal user")
+	}
+
+	ctx = WithCallContext(context.Background(), CallContext{
+		DatasourceID: 3,
+		Operator:     "alert_rule_test_fire",
+		RuleID:       17,
+	})
+	if UseInternalUser(ctx) {
+		t.Error("test-fire context without UseInternalUser must not use internal user")
+	}
+
+	ctx = WithCallContext(context.Background(), CallContext{
+		DatasourceID:    3,
+		Operator:        "alert_rule",
+		RuleID:          17,
+		UseInternalUser: true,
+	})
+	if !UseInternalUser(ctx) {
+		t.Error("UseInternalUser=true must enable internal user routing")
+	}
+}
