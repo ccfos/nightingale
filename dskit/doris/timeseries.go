@@ -66,7 +66,7 @@ func (d *Doris) QueryStream(ctx context.Context, query *QueryParam, limit int64,
 func (d *Doris) checkQuery(ctx context.Context, query *QueryParam) error {
 	// 统一在宏展开后的查询入口执行严格只读校验：
 	// 1. 防止预览与周期评估出现行为分叉；
-	// 2. 防止内置（写/DDL）用户在规则查询路径被绕过执行写操作或 INTO OUTFILE。
+	// 2. 防止系统（写/DDL）用户在规则查询路径被绕过执行写操作或 INTO OUTFILE。
 	if err := sqlbase.ValidateReadOnly(query.Sql); err != nil {
 		return err
 	}
