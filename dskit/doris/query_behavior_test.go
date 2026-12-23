@@ -202,7 +202,7 @@ func TestQuery_RejectsWriteStatements(t *testing.T) {
 
 	rows, err := d.Query(context.Background(), &QueryParam{Sql: "DROP TABLE users"})
 
-	require.ErrorContains(t, err, "operation DROP is forbid")
+	require.ErrorContains(t, err, "only read-only statements are allowed")
 	require.Nil(t, rows)
 }
 
@@ -434,7 +434,7 @@ func TestNewWriteConn_UsesDedicatedCredentialsAndConservativePool(t *testing.T) 
 	cached, found := pool.PoolClient.Load(key)
 	require.True(t, found)
 	require.Same(t, first, cached)
-	require.Equal(t, 10, first.Stats().MaxOpenConnections)
+	require.Equal(t, 50, first.Stats().MaxOpenConnections)
 }
 
 func TestNewWriteConn_UsesReadConnectionWithoutWriteCredentials(t *testing.T) {

@@ -73,6 +73,10 @@ func (d *Doris) Validate(ctx context.Context) error {
 		return fmt.Errorf("doris user is invalid, please check datasource setting")
 	}
 
+	if strings.TrimSpace(d.PasswordWrite) != "" && strings.TrimSpace(d.UserWrite) == "" {
+		return fmt.Errorf("doris user_write is required when password_write is set")
+	}
+
 	return nil
 }
 

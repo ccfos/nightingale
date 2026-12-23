@@ -51,19 +51,29 @@ func TestInit_DecodesDorisSettings(t *testing.T) {
 
 func TestValidate_RequiresAddressAndUser(t *testing.T) {
 	tests := []struct {
-		name string
-		addr string
-		user string
-		want string
+		name          string
+		addr          string
+		user          string
+		userWrite     string
+		passwordWrite string
+		want          string
 	}{
 		{name: "missing address", user: "reader", want: "addr is invalid"},
 		{name: "blank address", addr: "  ", user: "reader", want: "addr is invalid"},
 		{name: "blank user", addr: "fe:9030", user: " ", want: "user is invalid"},
+		{name: "write password without write user", addr: "fe:9030", user: "reader", passwordWrite: "secret", want: "user_write"},
+		{name: "write password with blank write user", addr: "fe:9030", user: "reader", userWrite: "   ", passwordWrite: "secret", want: "user_write"},
+		{name: "write user without write password", addr: "fe:9030", user: "reader", userWrite: "sys"},
 		{name: "valid", addr: "fe:9030", user: "reader"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			d := &Doris{Doris: dsdoris.Doris{Addr: tt.addr, User: tt.user}}
+			d := &Doris{Doris: dsdoris.Doris{
+				Addr:          tt.addr,
+				User:          tt.user,
+				UserWrite:     tt.userWrite,
+				PasswordWrite: tt.passwordWrite,
+			}}
 
 			err := d.Validate(context.Background())
 
