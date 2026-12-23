@@ -27,7 +27,7 @@ func cleanupPoolKey(t *testing.T, key string) {
 }
 
 func TestDualUser_ConnRoutingAndPoolLimits(t *testing.T) {
-	t.Run("routes internal ctx to UserWrite even when EnableWrite is false", func(t *testing.T) {
+	t.Run("routes system ctx to UserWrite even when EnableWrite is false", func(t *testing.T) {
 		d := &Doris{
 			Addr:          "127.0.0.1:1",
 			User:          "query_" + t.Name(),
@@ -42,7 +42,7 @@ func TestDualUser_ConnRoutingAndPoolLimits(t *testing.T) {
 		cleanupPoolKey(t, sKey)
 
 		humanCtx := types.WithCallContext(context.Background(), types.CallContext{Operator: "alice"})
-		sysCtx := types.WithCallContext(context.Background(), types.CallContext{Operator: "alert_rule", UseInternalUser: true})
+		sysCtx := types.WithCallContext(context.Background(), types.CallContext{Operator: "alert_rule", UseSystemUser: true})
 
 		qDB, err := d.connForCtx(humanCtx, "metrics")
 		require.NoError(t, err)
@@ -61,7 +61,7 @@ func TestDualUser_ConnRoutingAndPoolLimits(t *testing.T) {
 		require.Equal(t, 50, sDB.Stats().MaxOpenConnections)
 	})
 
-	t.Run("internal pool enforces minimum 20 max open connections", func(t *testing.T) {
+	t.Run("system pool enforces minimum 20 max open connections", func(t *testing.T) {
 		d := &Doris{
 			Addr:         "127.0.0.1:1",
 			User:         "query_" + t.Name(),
@@ -72,7 +72,7 @@ func TestDualUser_ConnRoutingAndPoolLimits(t *testing.T) {
 		sKey := d.Addr + ":" + d.UserWrite + "::logs"
 		cleanupPoolKey(t, sKey)
 
-		sysCtx := types.WithCallContext(context.Background(), types.CallContext{UseInternalUser: true})
+		sysCtx := types.WithCallContext(context.Background(), types.CallContext{UseSystemUser: true})
 		sDB, err := d.connForCtx(sysCtx, "logs")
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sDB.Close() })
@@ -80,7 +80,7 @@ func TestDualUser_ConnRoutingAndPoolLimits(t *testing.T) {
 		require.Equal(t, 20, sDB.Stats().MaxOpenConnections)
 	})
 
-	t.Run("internal pool does not exceed small configured MaxOpenConns", func(t *testing.T) {
+	t.Run("system pool does not exceed small configured MaxOpenConns", func(t *testing.T) {
 		d := &Doris{
 			Addr:         "127.0.0.1:1",
 			User:         "query_" + t.Name(),
@@ -91,7 +91,7 @@ func TestDualUser_ConnRoutingAndPoolLimits(t *testing.T) {
 		sKey := d.Addr + ":" + d.UserWrite + "::logs"
 		cleanupPoolKey(t, sKey)
 
-		sysCtx := types.WithCallContext(context.Background(), types.CallContext{UseInternalUser: true})
+		sysCtx := types.WithCallContext(context.Background(), types.CallContext{UseSystemUser: true})
 		sDB, err := d.connForCtx(sysCtx, "logs")
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sDB.Close() })
@@ -110,7 +110,7 @@ func TestDualUser_ConnRoutingAndPoolLimits(t *testing.T) {
 		key := d.Addr + ":" + d.User + ":" + d.Password + ":metrics"
 		cleanupPoolKey(t, key)
 
-		sysCtx := types.WithCallContext(context.Background(), types.CallContext{UseInternalUser: true})
+		sysCtx := types.WithCallContext(context.Background(), types.CallContext{UseSystemUser: true})
 		sDB, err := d.connForCtx(sysCtx, "metrics")
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sDB.Close() })
@@ -137,7 +137,7 @@ func TestDualUser_ConnRoutingAndPoolLimits(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = qDB.Close() })
 
-		sysCtx := types.WithCallContext(context.Background(), types.CallContext{UseInternalUser: true})
+		sysCtx := types.WithCallContext(context.Background(), types.CallContext{UseSystemUser: true})
 		sDB, err := d.connForCtx(sysCtx, "logs")
 		require.NoError(t, err)
 
@@ -163,7 +163,7 @@ func TestDSNForCtx_FormatsSpecialPasswordCharacters(t *testing.T) {
 	require.Equal(t, "10.0.0.1:9030", qCfg.Addr)
 	require.Equal(t, "app_logs", qCfg.DBName)
 
-	sysCtx := types.WithCallContext(context.Background(), types.CallContext{UseInternalUser: true})
+	sysCtx := types.WithCallContext(context.Background(), types.CallContext{UseSystemUser: true})
 	sDSN := d.dsnForCtx(sysCtx, "app_logs")
 	require.Contains(t, sDSN, "charset=utf8")
 	sCfg, err := mysql.ParseDSN(sDSN)
@@ -229,13 +229,13 @@ func (r *dsnCaptureRows) Next(dest []driver.Value) error {
 
 func TestOpenFreshConnection_UsesContextCredentialsOnRetry(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		useInternal bool
-		wantUser    string
-		wantPass    string
+		name      string
+		useSystem bool
+		wantUser  string
+		wantPass  string
 	}{
-		{name: "query user retry", useInternal: false, wantUser: "q_user", wantPass: "q@pass/1"},
-		{name: "internal user retry", useInternal: true, wantUser: "sys_user", wantPass: "s@pass/2"},
+		{name: "query user retry", useSystem: false, wantUser: "q_user", wantPass: "q@pass/1"},
+		{name: "system user retry", useSystem: true, wantUser: "sys_user", wantPass: "s@pass/2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			drv := &dsnCaptureDriver{failOnce: true}
@@ -255,8 +255,8 @@ func TestOpenFreshConnection_UsesContextCredentialsOnRetry(t *testing.T) {
 			pool.PoolClient.Store(key, db)
 
 			ctx := context.Background()
-			if tc.useInternal {
-				ctx = types.WithCallContext(ctx, types.CallContext{UseInternalUser: true})
+			if tc.useSystem {
+				ctx = types.WithCallContext(ctx, types.CallContext{UseSystemUser: true})
 			}
 
 			n, err := d.ExecQueryStream(ctx, "logs", "SELECT 1", math.MaxInt64, func(map[string]any) error { return nil })
@@ -273,14 +273,14 @@ func TestOpenFreshConnection_UsesContextCredentialsOnRetry(t *testing.T) {
 	}
 }
 
-func TestMetadataQueries_RespectUseInternalUser(t *testing.T) {
+func TestMetadataQueries_RespectUseSystemUser(t *testing.T) {
 	qScript := &metadataConnector{
 		columns: []string{"Database"},
 		rows:    [][]driver.Value{{"from_query"}},
 	}
 	sScript := &metadataConnector{
 		columns: []string{"Database"},
-		rows:    [][]driver.Value{{"from_internal"}},
+		rows:    [][]driver.Value{{"from_system"}},
 	}
 	qDB := sql.OpenDB(qScript)
 	sDB := sql.OpenDB(sScript)
@@ -311,11 +311,11 @@ func TestMetadataQueries_RespectUseInternalUser(t *testing.T) {
 		pool.PoolClient.Store(sKey, sDB)
 	}
 
-	sysCtx := types.WithCallContext(context.Background(), types.CallContext{UseInternalUser: true})
+	sysCtx := types.WithCallContext(context.Background(), types.CallContext{UseSystemUser: true})
 
 	dbs, err := d.ShowDatabases(sysCtx)
 	require.NoError(t, err)
-	require.Equal(t, []string{"from_internal"}, dbs)
+	require.Equal(t, []string{"from_system"}, dbs)
 
 	_, err = d.ShowResources(sysCtx, "S3")
 	require.NoError(t, err)
@@ -355,7 +355,7 @@ func TestDualUser_ConcurrentZeroDefaultsNoRace(t *testing.T) {
 	})
 
 	humanCtx := types.WithCallContext(context.Background(), types.CallContext{Operator: "alice"})
-	sysCtx := types.WithCallContext(context.Background(), types.CallContext{Operator: "alert_rule", UseInternalUser: true})
+	sysCtx := types.WithCallContext(context.Background(), types.CallContext{Operator: "alert_rule", UseSystemUser: true})
 
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
@@ -420,7 +420,7 @@ func TestCheckQuery_UnifiedReadOnlyValidation(t *testing.T) {
 		ctx  context.Context
 	}{
 		{name: "query_user", ctx: context.Background()},
-		{name: "internal_user", ctx: types.WithCallContext(context.Background(), types.CallContext{UseInternalUser: true})},
+		{name: "system_user", ctx: types.WithCallContext(context.Background(), types.CallContext{UseSystemUser: true})},
 	}
 
 	for _, c := range ctxs {

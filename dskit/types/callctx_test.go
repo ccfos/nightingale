@@ -35,17 +35,17 @@ func TestReadOnlyEnforcedDefaultsOff(t *testing.T) {
 	}
 }
 
-func TestUseInternalUserDefaultsOff(t *testing.T) {
-	if UseInternalUser(context.Background()) {
-		t.Error("bare context must not use internal user")
+func TestUseSystemUserDefaultsOff(t *testing.T) {
+	if UseSystemUser(context.Background()) {
+		t.Error("bare context must not use system user")
 	}
 
 	ctx := WithCallContext(context.Background(), CallContext{
 		DatasourceID: 3,
 		Operator:     "alice",
 	})
-	if UseInternalUser(ctx) {
-		t.Error("human query context must not use internal user")
+	if UseSystemUser(ctx) {
+		t.Error("human query context must not use system user")
 	}
 
 	ctx = WithCallContext(context.Background(), CallContext{
@@ -53,17 +53,17 @@ func TestUseInternalUserDefaultsOff(t *testing.T) {
 		Operator:     "alert_rule_test_fire",
 		RuleID:       17,
 	})
-	if UseInternalUser(ctx) {
-		t.Error("test-fire context without UseInternalUser must not use internal user")
+	if UseSystemUser(ctx) {
+		t.Error("test-fire context without UseSystemUser must not use system user")
 	}
 
 	ctx = WithCallContext(context.Background(), CallContext{
-		DatasourceID:    3,
-		Operator:        "alert_rule",
-		RuleID:          17,
-		UseInternalUser: true,
+		DatasourceID:  3,
+		Operator:      "alert_rule",
+		RuleID:        17,
+		UseSystemUser: true,
 	})
-	if !UseInternalUser(ctx) {
-		t.Error("UseInternalUser=true must enable internal user routing")
+	if !UseSystemUser(ctx) {
+		t.Error("UseSystemUser=true must enable system user routing")
 	}
 }

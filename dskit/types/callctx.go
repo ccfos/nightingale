@@ -23,11 +23,11 @@ type CallContext struct {
 	// Leaving it false keeps the existing behaviour byte for byte.
 	EnforceReadOnly bool
 
-	// UseInternalUser routes SQL datasources that support a dedicated internal/system
-	// account (such as Doris doris.user_write) to the internal connection pool.
+	// UseSystemUser routes SQL datasources that support a dedicated system
+	// account (such as Doris doris.user_write) to the system connection pool.
 	// Set by background schedulers and pipelines (alert_rule, recording_rule, etc.)
 	// so interactive user queries cannot starve background evaluation.
-	UseInternalUser bool
+	UseSystemUser bool
 }
 
 // ReadOnlyEnforced reports whether ctx carries a call context demanding the
@@ -38,11 +38,11 @@ func ReadOnlyEnforced(ctx context.Context) bool {
 	return ok && cc.EnforceReadOnly
 }
 
-// UseInternalUser reports whether ctx carries a call context requesting the
-// datasource's internal/system account.
-func UseInternalUser(ctx context.Context) bool {
+// UseSystemUser reports whether ctx carries a call context requesting the
+// datasource's system account.
+func UseSystemUser(ctx context.Context) bool {
 	cc, ok := CallContextFromCtx(ctx)
-	return ok && cc.UseInternalUser
+	return ok && cc.UseSystemUser
 }
 
 type callCtxKey struct{}
