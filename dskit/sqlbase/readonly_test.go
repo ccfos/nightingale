@@ -62,6 +62,10 @@ func TestValidateReadOnlyRejectsWrites(t *testing.T) {
 		{"replace into", "REPLACE INTO users VALUES (1)"},
 		{"merge into", "MERGE INTO t USING s ON t.id = s.id"},
 
+		// 行注释 -- 仅在后跟空白/控制字符或 EOF 时生效；1--1 是减法运算，不能吞掉后面的危险子句
+		{"double dash without space then outfile", "SELECT 1--1 INTO OUTFILE '/tmp/x'"},
+		{"double dash without space then stacked drop", "SELECT 1--1; DROP TABLE x"},
+
 		// 空语句
 		{"empty", "   "},
 		{"comment only", "/* nothing */"},
@@ -114,6 +118,10 @@ func TestValidateReadOnlyAllowsReads(t *testing.T) {
 
 		// 变量插值后的常见形态（多选变量拼成正则/IN 列表）
 		{"multi value variable", "SELECT * FROM t WHERE host IN ('a','b','c') AND ts > 1755500000"},
+
+		// 双减号算术 vs 行注释
+		{"double minus arithmetic", "SELECT 1--2"},
+		{"double dash space line comment", "SELECT 1 -- comment"},
 	}
 
 	for _, tt := range cases {

@@ -22,6 +22,12 @@ type CallContext struct {
 	// flag is set the query must additionally pass sqlbase.ValidateReadOnly.
 	// Leaving it false keeps the existing behaviour byte for byte.
 	EnforceReadOnly bool
+
+	// UseInternalUser routes SQL datasources that support a dedicated internal/system
+	// account (such as Doris doris.user_write) to the internal connection pool.
+	// Set by background schedulers and pipelines (alert_rule, recording_rule, etc.)
+	// so interactive user queries cannot starve background evaluation.
+	UseInternalUser bool
 }
 
 // ReadOnlyEnforced reports whether ctx carries a call context demanding the
@@ -30,6 +36,13 @@ type CallContext struct {
 func ReadOnlyEnforced(ctx context.Context) bool {
 	cc, ok := CallContextFromCtx(ctx)
 	return ok && cc.EnforceReadOnly
+}
+
+// UseInternalUser reports whether ctx carries a call context requesting the
+// datasource's internal/system account.
+func UseInternalUser(ctx context.Context) bool {
+	cc, ok := CallContextFromCtx(ctx)
+	return ok && cc.UseInternalUser
 }
 
 type callCtxKey struct{}
