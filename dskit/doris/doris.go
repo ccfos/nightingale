@@ -148,7 +148,7 @@ func (d *Doris) newConnWithCreds(ctx context.Context, database string, useSystem
 		}
 	}
 
-	user, password, usedSystem := d.resolveCreds(useSystem)
+	user, password, _ := d.resolveCreds(useSystem)
 
 	var keys []string
 	keys = append(keys, d.Addr)
@@ -168,10 +168,6 @@ func (d *Doris) newConnWithCreds(ctx context.Context, database string, useSystem
 	}
 
 	maxIdleConns, maxOpenConns, connMaxLifetime := d.effectivePoolConfig()
-	if usedSystem {
-		maxIdleConns = min(maxIdleConns, max(maxIdleConns/2, 5))
-		maxOpenConns = min(maxOpenConns, max(maxOpenConns/2, 20))
-	}
 
 	db.SetMaxIdleConns(maxIdleConns)
 	db.SetMaxOpenConns(maxOpenConns)
