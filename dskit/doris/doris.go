@@ -91,8 +91,23 @@ func NewDorisWithSettings(ctx context.Context, settings interface{}) (*Doris, er
 	if err := mapstructure.Decode(settingsMap, newest); err != nil {
 		return nil, err
 	}
+	newest.ApplyDefaults()
 
 	return newest, nil
+}
+
+// ApplyDefaults populates zero-valued runtime defaults before the Doris client is shared concurrently.
+func (d *Doris) ApplyDefaults() {
+	if d == nil {
+		return
+	}
+	if d.Timeout == 0 {
+		d.Timeout = 60000
+	}
+	d.MaxIdleConns, d.MaxOpenConns, d.ConnMaxLifetime = d.effectivePoolConfig()
+	if d.MaxQueryRows == 0 {
+		d.MaxQueryRows = 500
+	}
 }
 
 func (d *Doris) resolveCreds(useSystem bool) (user, password string, usedSystem bool) {
