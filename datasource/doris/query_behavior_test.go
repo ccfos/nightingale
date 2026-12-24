@@ -61,8 +61,8 @@ func TestValidate_RequiresAddressAndUser(t *testing.T) {
 		{name: "missing address", user: "reader", want: "addr is invalid"},
 		{name: "blank address", addr: "  ", user: "reader", want: "addr is invalid"},
 		{name: "blank user", addr: "fe:9030", user: " ", want: "user is invalid"},
-		{name: "write password without write user", addr: "fe:9030", user: "reader", passwordWrite: "secret", want: "user_write"},
-		{name: "write password with blank write user", addr: "fe:9030", user: "reader", userWrite: "   ", passwordWrite: "secret", want: "user_write"},
+		{name: "write password without write user allowed for legacy cache", addr: "fe:9030", user: "reader", passwordWrite: "secret"},
+		{name: "write password with blank write user allowed for legacy cache", addr: "fe:9030", user: "reader", userWrite: "   ", passwordWrite: "secret"},
 		{name: "write user without write password", addr: "fe:9030", user: "reader", userWrite: "sys"},
 		{name: "valid", addr: "fe:9030", user: "reader"},
 	}

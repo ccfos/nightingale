@@ -37,6 +37,8 @@ func TestValidateReadOnlyRejectsWrites(t *testing.T) {
 		{"grant", "GRANT ALL ON *.* TO 'x'@'%'"},
 		{"set variable", "SET GLOBAL general_log = 1"},
 		{"truncate", "TRUNCATE TABLE users"},
+		{"truncate bare table", "TRUNCATE users"},
+		{"truncate backtick table", "TRUNCATE `users`"},
 		{"insert", "INSERT INTO users VALUES (1)"},
 		{"update", "UPDATE users SET name = 'x'"},
 		{"ck attach", "ATTACH TABLE users"},
@@ -62,9 +64,9 @@ func TestValidateReadOnlyRejectsWrites(t *testing.T) {
 		{"replace into", "REPLACE INTO users VALUES (1)"},
 		{"merge into", "MERGE INTO t USING s ON t.id = s.id"},
 
-		// 行注释 -- 仅在后跟空白/控制字符或 EOF 时生效；1--1 是减法运算，不能吞掉后面的危险子句
-		{"double dash without space then outfile", "SELECT 1--1 INTO OUTFILE '/tmp/x'"},
-		{"double dash without space then stacked drop", "SELECT 1--1; DROP TABLE x"},
+		// 行注释 -- 在 Doris/PG/CK/TDengine 中不要求后跟空白，必须剥离以免 --' 吞掉后续多语句
+		{"double dash comment quote bypass drop", "SELECT 1 --'\n; DROP TABLE x --'"},
+		{"double dash comment quote bypass outfile", "SELECT 1 --'\n; SELECT * FROM t INTO OUTFILE '/tmp/x' --'"},
 
 		// 空语句
 		{"empty", "   "},
@@ -111,6 +113,8 @@ func TestValidateReadOnlyAllowsReads(t *testing.T) {
 		// 否则分享链接下面板报错、登录态却正常，排查成本极高
 		{"replace function", "SELECT REPLACE(name, 'a', 'b') FROM t"},
 		{"replace function lowercase", "SELECT replace(host, '-', '_') AS h FROM metrics"},
+		{"truncate math function", "SELECT TRUNCATE(x, 2) FROM metrics"},
+		{"truncate math function lowercase", "SELECT truncate(cpu, 2) AS c FROM metrics"},
 		{"column named load", "SELECT ts, load FROM metrics"},
 		{"ck merge table function", "SELECT merge(x) FROM t"},
 		{"column named copy_count", "SELECT copy_count FROM t"},
