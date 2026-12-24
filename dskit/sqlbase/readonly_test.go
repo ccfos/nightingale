@@ -115,6 +115,8 @@ func TestValidateReadOnlyAllowsReads(t *testing.T) {
 		{"replace function lowercase", "SELECT replace(host, '-', '_') AS h FROM metrics"},
 		{"truncate math function", "SELECT TRUNCATE(x, 2) FROM metrics"},
 		{"truncate math function lowercase", "SELECT truncate(cpu, 2) AS c FROM metrics"},
+		{"column named truncate", "SELECT truncate FROM metrics"},
+		{"column named truncate with alias", "SELECT truncate AS v FROM metrics"},
 		{"column named load", "SELECT ts, load FROM metrics"},
 		{"ck merge table function", "SELECT merge(x) FROM t"},
 		{"column named copy_count", "SELECT copy_count FROM t"},
