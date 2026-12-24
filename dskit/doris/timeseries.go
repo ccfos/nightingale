@@ -59,19 +59,21 @@ func (d *Doris) QueryStream(ctx context.Context, query *QueryParam, limit int64,
 }
 
 func (d *Doris) checkQuery(ctx context.Context, query *QueryParam) error {
-	// 不可信调用方（仪表盘匿名分享 token）额外走严格只读校验：
-	// 下面的黑名单按空格切词，不构成安全边界
-	if types.ReadOnlyEnforced(ctx) {
+	// 不可信调用方（匿名分享）与实际切换到系统用户（doris.user_write）的路径走严格只读校验；
+	// 查询用户（含未配置 user_write 时系统路径回退到查询用户）保持原有 DorisBannedOp 逻辑，
+	// 避免误伤存量未加反引号的 backup/lock/restore 等列名。
+	_, _, usedSystem := d.resolveCreds(types.UseSystemUser(ctx))
+	if types.ReadOnlyEnforced(ctx) || usedSystem {
 		if err := sqlbase.ValidateReadOnly(query.Sql); err != nil {
 			return err
 		}
-	}
-
-	// 校验SQL的合法性, 过滤掉 write请求
-	sqlItem := strings.Split(strings.ToUpper(query.Sql), " ")
-	for _, item := range sqlItem {
-		if _, ok := DorisBannedOp[item]; ok {
-			return fmt.Errorf("operation %s is forbid, only read db, please check your sql", item)
+	} else {
+		// 校验SQL的合法性, 过滤掉 write请求
+		sqlItem := strings.Split(strings.ToUpper(query.Sql), " ")
+		for _, item := range sqlItem {
+			if _, ok := DorisBannedOp[item]; ok {
+				return fmt.Errorf("operation %s is forbid, only read db, please check your sql", item)
+			}
 		}
 	}
 

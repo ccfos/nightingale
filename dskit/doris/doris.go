@@ -17,7 +17,7 @@ import (
 	"github.com/ccfos/nightingale/v6/dskit/sqlbase"
 	"github.com/ccfos/nightingale/v6/dskit/types"
 
-	_ "github.com/go-sql-driver/mysql" // MySQL driver
+	"github.com/go-sql-driver/mysql"
 	"github.com/mitchellh/mapstructure"
 )
 
@@ -43,7 +43,7 @@ type Doris struct {
 	MaxQueryRows    int    `json:"doris.max_query_rows" mapstructure:"doris.max_query_rows"`
 	ClusterName     string `json:"doris.cluster_name" mapstructure:"doris.cluster_name"`
 	EnableWrite     bool   `json:"doris.enable_write" mapstructure:"doris.enable_write"`
-	// 写用户，用来区分读写用户，减少数据源
+	// 系统用户，用于后台规则评估与数据写入/DDL；保留 doris.user_write 键名以兼容存量配置
 	UserWrite     string `json:"doris.user_write" mapstructure:"doris.user_write"`
 	PasswordWrite string `json:"doris.password_write" mapstructure:"doris.password_write"`
 }
@@ -110,24 +110,50 @@ func (d *Doris) ApplyDefaults() {
 	}
 }
 
-func (d *Doris) effectivePoolConfig() (maxIdleConns, maxOpenConns, connMaxLifetime int) {
-	maxIdleConns = d.MaxIdleConns
-	if maxIdleConns == 0 {
-		maxIdleConns = 10
+func (d *Doris) resolveCreds(useSystem bool) (user, password string, usedSystem bool) {
+	userWrite := strings.TrimSpace(d.UserWrite)
+	if !useSystem || userWrite == "" {
+		return d.User, d.Password, false
 	}
-	maxOpenConns = d.MaxOpenConns
-	if maxOpenConns == 0 {
-		maxOpenConns = 100
+	if userWrite == d.User && d.PasswordWrite == d.Password {
+		return userWrite, d.PasswordWrite, false
 	}
-	connMaxLifetime = d.ConnMaxLifetime
-	if connMaxLifetime == 0 {
-		connMaxLifetime = 14400
-	}
-	return maxIdleConns, maxOpenConns, connMaxLifetime
+	return userWrite, d.PasswordWrite, true
 }
 
-// NewConn establishes a new connection to Doris
-func (d *Doris) NewConn(ctx context.Context, database string) (*sql.DB, error) {
+func (d *Doris) effectivePoolConfig() (maxIdle, maxOpen, connMaxLifetime int) {
+	maxIdle = d.MaxIdleConns
+	if maxIdle <= 0 {
+		maxIdle = 10
+	}
+	maxOpen = d.MaxOpenConns
+	if maxOpen <= 0 {
+		maxOpen = 100
+	}
+	connMaxLifetime = d.ConnMaxLifetime
+	if connMaxLifetime <= 0 {
+		connMaxLifetime = 14400
+	}
+	return maxIdle, maxOpen, connMaxLifetime
+}
+
+func (d *Doris) formatDSN(user, password, database string) string {
+	cfg := mysql.NewConfig()
+	cfg.User = user
+	cfg.Passwd = password
+	cfg.Net = "tcp"
+	cfg.Addr = d.Addr
+	cfg.DBName = database
+	cfg.Params = map[string]string{"charset": "utf8"}
+	return cfg.FormatDSN()
+}
+
+func (d *Doris) dsnForCtx(ctx context.Context, database string) string {
+	user, password, _ := d.resolveCreds(types.UseSystemUser(ctx))
+	return d.formatDSN(user, password, database)
+}
+
+func (d *Doris) newConnWithCreds(ctx context.Context, database string, useSystem bool) (*sql.DB, error) {
 	if len(d.Addr) == 0 {
 		return nil, errors.New("empty fe-node addr")
 	}
@@ -137,29 +163,27 @@ func (d *Doris) NewConn(ctx context.Context, database string) (*sql.DB, error) {
 		}
 	}
 
-	maxIdleConns, maxOpenConns, connMaxLifetime := d.effectivePoolConfig()
+	user, password, _ := d.resolveCreds(useSystem)
 
 	var keys []string
 	keys = append(keys, d.Addr)
-	keys = append(keys, d.User, d.Password)
+	keys = append(keys, user, password)
 	if len(database) > 0 {
 		keys = append(keys, database)
 	}
 	cachedKey := strings.Join(keys, ":")
-	// cache conn with database
-	conn, ok := pool.PoolClient.Load(cachedKey)
-	if ok {
+	if conn, ok := pool.PoolClient.Load(cachedKey); ok {
 		return conn.(*sql.DB), nil
 	}
 
-	// Simplified connection logic for Doris using MySQL driver
-	dsn := d.readDSN(database)
+	dsn := d.formatDSN(user, password, database)
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
 		return nil, err
 	}
 
-	// Set connection pool configuration
+	maxIdleConns, maxOpenConns, connMaxLifetime := d.effectivePoolConfig()
+
 	db.SetMaxIdleConns(maxIdleConns)
 	db.SetMaxOpenConns(maxOpenConns)
 	db.SetConnMaxLifetime(time.Duration(connMaxLifetime) * time.Second)
@@ -172,65 +196,25 @@ func (d *Doris) NewConn(ctx context.Context, database string) (*sql.DB, error) {
 	return db, nil
 }
 
-// NewWriteConn establishes a new connection to Doris for write operations
-// When EnableWrite is true and UserWrite is configured, it uses the write user credentials
-// Otherwise, it reuses the read connection from NewConn
+// NewConn establishes a connection to Doris using the interactive query user.
+func (d *Doris) NewConn(ctx context.Context, database string) (*sql.DB, error) {
+	return d.newConnWithCreds(ctx, database, false)
+}
+
+// NewSystemConn establishes a connection to Doris using the system user
+// when configured, falling back to the query user otherwise.
+func (d *Doris) NewSystemConn(ctx context.Context, database string) (*sql.DB, error) {
+	return d.newConnWithCreds(ctx, database, true)
+}
+
+// NewWriteConn establishes a connection to Doris for write/DDL operations using
+// the system user when configured, falling back to the query user otherwise.
 func (d *Doris) NewWriteConn(ctx context.Context, database string) (*sql.DB, error) {
-	// If write user is not configured, reuse the read connection
-	if !d.EnableWrite || len(d.UserWrite) == 0 {
-		return d.NewConn(ctx, database)
-	}
+	return d.newConnWithCreds(ctx, database, true)
+}
 
-	if len(d.Addr) == 0 {
-		return nil, errors.New("empty fe-node addr")
-	}
-	if database != "" {
-		if err := sqlbase.ValidateIdentifier(database); err != nil {
-			return nil, fmt.Errorf("doris connect: %w", err)
-		}
-	}
-
-	maxIdleConns, maxOpenConns, connMaxLifetime := d.effectivePoolConfig()
-
-	// Use write user credentials
-	user := d.UserWrite
-	password := d.PasswordWrite
-
-	var keys []string
-	keys = append(keys, d.Addr)
-	keys = append(keys, user, password)
-	if len(database) > 0 {
-		keys = append(keys, database)
-	}
-	cachedKey := strings.Join(keys, ":")
-	// cache conn with database
-	conn, ok := pool.PoolClient.Load(cachedKey)
-	if ok {
-		return conn.(*sql.DB), nil
-	}
-
-	// Simplified connection logic for Doris using MySQL driver
-	dsn := fmt.Sprintf("%s:%s@tcp(%s)/%s?charset=utf8", user, password, d.Addr, database)
-	db, err := sql.Open("mysql", dsn)
-	if err != nil {
-		return nil, err
-	}
-
-	// Set connection pool configuration for write connections
-	// Use more conservative values since write operations are typically less frequent
-	writeMaxIdleConns := max(maxIdleConns/5, 2)
-	writeMaxOpenConns := max(maxOpenConns/10, 5)
-
-	db.SetMaxIdleConns(writeMaxIdleConns)
-	db.SetMaxOpenConns(writeMaxOpenConns)
-	db.SetConnMaxLifetime(time.Duration(connMaxLifetime) * time.Second)
-
-	actual, loaded := pool.PoolClient.LoadOrStore(cachedKey, db)
-	if loaded {
-		_ = db.Close()
-		return actual.(*sql.DB), nil
-	}
-	return db, nil
+func (d *Doris) connForCtx(ctx context.Context, database string) (*sql.DB, error) {
+	return d.newConnWithCreds(ctx, database, types.UseSystemUser(ctx))
 }
 
 // createTimeoutContext creates a context with timeout based on Doris configuration
@@ -247,7 +231,7 @@ func (d *Doris) ShowDatabases(ctx context.Context) ([]string, error) {
 	timeoutCtx, cancel := d.createTimeoutContext(ctx)
 	defer cancel()
 
-	db, err := d.NewConn(timeoutCtx, "")
+	db, err := d.connForCtx(timeoutCtx, "")
 	if err != nil {
 		return []string{}, err
 	}
@@ -277,7 +261,7 @@ func (d *Doris) ShowResources(ctx context.Context, resourceType string) ([]strin
 	timeoutCtx, cancel := d.createTimeoutContext(ctx)
 	defer cancel()
 
-	db, err := d.NewConn(timeoutCtx, "")
+	db, err := d.connForCtx(timeoutCtx, "")
 	if err != nil {
 		return []string{}, err
 	}
@@ -347,7 +331,7 @@ func (d *Doris) ShowTables(ctx context.Context, database string) ([]string, erro
 	timeoutCtx, cancel := d.createTimeoutContext(ctx)
 	defer cancel()
 
-	db, err := d.NewConn(timeoutCtx, database)
+	db, err := d.connForCtx(timeoutCtx, database)
 	if err != nil {
 		return nil, err
 	}
@@ -384,7 +368,7 @@ func (d *Doris) DescTable(ctx context.Context, database, table string) ([]*types
 	timeoutCtx, cancel := d.createTimeoutContext(ctx)
 	defer cancel()
 
-	db, err := d.NewConn(timeoutCtx, database)
+	db, err := d.connForCtx(timeoutCtx, database)
 	if err != nil {
 		return nil, err
 	}
@@ -478,7 +462,7 @@ func (d *Doris) ShowIndexes(ctx context.Context, database, table string) ([]Tabl
 	tCtx, cancel := d.createTimeoutContext(ctx)
 	defer cancel()
 
-	db, err := d.NewConn(tCtx, database)
+	db, err := d.connForCtx(tCtx, database)
 	if err != nil {
 		return nil, err
 	}
