@@ -100,14 +100,10 @@ func UserGroupMemberGetAll(ctx *ctx.Context) ([]*UserGroupMember, error) {
 	return lst, err
 }
 
-// UserGroupMemberSync Sync group information, incrementally adding or overwriting deletes
+// UserGroupMemberSync Sync group information, incrementally adding or overwriting deletes.
+// Groups whose members changed are touched, see UserGroupTouch.
 func UserGroupMemberSync(ctx *ctx.Context, ldapGids []int64, userId int64, coverTeams bool) error {
-	if len(ldapGids) == 0 {
-		if coverTeams {
-			// If the user is not in any group, delete all the groups that the user is currently in
-			return DB(ctx).Where("user_id = ?", userId).Delete(&UserGroupMember{}).Error
-		}
-
+	if len(ldapGids) == 0 && !coverTeams {
 		return nil
 	}
 
@@ -120,12 +116,14 @@ func UserGroupMemberSync(ctx *ctx.Context, ldapGids []int64, userId int64, cover
 	curGidsCount := len(curGids)
 	curGidSet := slice2Set(curGids)                      // All the current groups Set
 	toInsert := make([]UserGroupMember, 0, curGidsCount) // Will be added
+	changedGids := make([]int64, 0, curGidsCount)
 
 	// Prepare data for bulk insertion
 	for _, gid := range ldapGids {
 		if !curGidSet[gid] {
 			// Add only groups where the user does not already exist
 			toInsert = append(toInsert, UserGroupMember{GroupId: gid, UserId: userId})
+			changedGids = append(changedGids, gid)
 			curGidSet[gid] = true
 		}
 	}
@@ -138,7 +136,7 @@ func UserGroupMemberSync(ctx *ctx.Context, ldapGids []int64, userId int64, cover
 	}
 
 	if !coverTeams || len(curGids) == 0 {
-		return nil
+		return UserGroupTouch(ctx, changedGids...)
 	}
 
 	// 需要将用户在 ldap 中没有, n9e 中有的团队删除
@@ -153,11 +151,17 @@ func UserGroupMemberSync(ctx *ctx.Context, ldapGids []int64, userId int64, cover
 	}
 
 	if len(toDeleteIds) == 0 {
-		return nil
+		return UserGroupTouch(ctx, changedGids...)
 	}
 
-	return DB(ctx).Where("user_id = ? AND group_id IN ?", userId, toDeleteIds).
+	err = DB(ctx).Where("user_id = ? AND group_id IN ?", userId, toDeleteIds).
 		Delete(&UserGroupMember{}).Error
+	// Touch once after both writes, even if the delete failed: the inserts above
+	// are already committed.
+	if touchErr := UserGroupTouch(ctx, append(changedGids, toDeleteIds...)...); err == nil {
+		err = touchErr
+	}
+	return err
 }
 
 func UserGroupMemberSyncByUser(ctx *ctx.Context, user *User, coverTeams bool) error {
