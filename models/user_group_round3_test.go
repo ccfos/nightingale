@@ -106,16 +106,21 @@ func TestUserGroupMemberSync_MergesOrReplacesOnlySelectedUsersTeams(t *testing.T
 		incoming []int64
 		cover    bool
 		want     []int64
+		touched  []int64 // memsto only reloads members of groups that were touched
 	}{
-		{name: "merge", incoming: []int64{2, 3, 3}, want: []int64{1, 2, 3}},
-		{name: "replace", incoming: []int64{2, 3, 3}, cover: true, want: []int64{2, 3}},
+		{name: "merge", incoming: []int64{2, 3, 3}, want: []int64{1, 2, 3}, touched: []int64{3}},
+		{name: "replace", incoming: []int64{2, 3, 3}, cover: true, want: []int64{2, 3}, touched: []int64{1, 3}},
+		{name: "remove", incoming: []int64{2}, cover: true, want: []int64{2}, touched: []int64{1}},
 		{name: "empty merge", want: []int64{1, 2}},
-		{name: "empty replacement", cover: true},
+		{name: "empty replacement", cover: true, touched: []int64{1, 2}},
 		{name: "unchanged", incoming: []int64{1, 2}, cover: true, want: []int64{1, 2}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			c := pipelineContext(t, &UserGroupMember{})
+			c := pipelineContext(t, &UserGroup{}, &UserGroupMember{})
+			require.NoError(t, c.DB.Create(&[]UserGroup{
+				{Id: 1, Name: "a", UpdateAt: 1000}, {Id: 2, Name: "b", UpdateAt: 1000}, {Id: 3, Name: "c", UpdateAt: 1000},
+			}).Error)
 			require.NoError(t, c.DB.Create(&[]UserGroupMember{
 				{GroupId: 1, UserId: 7}, {GroupId: 2, UserId: 7}, {GroupId: 1, UserId: 8},
 			}).Error)
@@ -129,6 +134,9 @@ func TestUserGroupMemberSync_MergesOrReplacesOnlySelectedUsersTeams(t *testing.T
 			other, err := MyGroupIds(c, 8)
 			require.NoError(t, err)
 			require.Equal(t, []int64{1}, other)
+			var touched []int64
+			require.NoError(t, c.DB.Model(&UserGroup{}).Where("update_at > 1000").Pluck("id", &touched).Error)
+			require.ElementsMatch(t, tc.touched, touched)
 		})
 	}
 }

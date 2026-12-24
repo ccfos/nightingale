@@ -50,7 +50,7 @@ func TestUserUpdate_ExternalIdentityCanUpdateSelectedProfileFields(t *testing.T)
 }
 
 func TestUserAddUserAndGroups_CreatesUserWithDeduplicatedMemberships(t *testing.T) {
-	c := pipelineContext(t, &User{}, &UserGroupMember{})
+	c := pipelineContext(t, &User{}, &UserGroup{}, &UserGroupMember{})
 	user := User{Username: "alice", TeamsLst: []int64{7, 8, 7}}
 
 	err := user.AddUserAndGroups(c, true)
