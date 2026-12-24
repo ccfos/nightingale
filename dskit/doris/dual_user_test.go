@@ -387,6 +387,19 @@ func TestDualUser_ConcurrentZeroDefaultsNoRace(t *testing.T) {
 func TestCheckQuery_UnifiedReadOnlyValidation(t *testing.T) {
 	d, db := sqliteDoris(t, "")
 	d.MaxQueryRows = 10
+	d.UserWrite = "sys_user"
+	d.PasswordWrite = "sys_pass"
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sysPoolKey := d.Addr + ":sys_user:sys_pass"
+	prevSys, hadSys := pool.PoolClient.Load(sysPoolKey)
+	pool.PoolClient.Store(sysPoolKey, sqlDB)
+	t.Cleanup(func() {
+		pool.PoolClient.Delete(sysPoolKey)
+		if hadSys {
+			pool.PoolClient.Store(sysPoolKey, prevSys)
+		}
+	})
 	require.NoError(t, db.Exec("CREATE TABLE host_metrics (load INTEGER, backup INTEGER, lock INTEGER, restore INTEGER, val REAL)").Error)
 	require.NoError(t, db.Exec("CREATE TABLE logs (message TEXT, msg TEXT)").Error)
 
@@ -419,7 +432,7 @@ func TestCheckQuery_UnifiedReadOnlyValidation(t *testing.T) {
 		name string
 		ctx  context.Context
 	}{
-		{name: "system_user", ctx: types.WithCallContext(context.Background(), types.CallContext{UseSystemUser: true})},
+		{name: "system_user_with_user_write", ctx: types.WithCallContext(context.Background(), types.CallContext{UseSystemUser: true})},
 		{name: "readonly_enforced", ctx: types.WithCallContext(context.Background(), types.CallContext{EnforceReadOnly: true})},
 	}
 
@@ -448,5 +461,14 @@ func TestCheckQuery_UnifiedReadOnlyValidation(t *testing.T) {
 		} {
 			require.Error(t, d.checkQuery(context.Background(), &QueryParam{Sql: q}), "expected rejected for query user: %s", q)
 		}
+	})
+
+	t.Run("system_ctx_without_user_write_falls_back_to_legacy_compat", func(t *testing.T) {
+		legacyDoris := *d
+		legacyDoris.UserWrite = ""
+		legacyDoris.PasswordWrite = ""
+		sysCtx := types.WithCallContext(context.Background(), types.CallContext{UseSystemUser: true})
+		require.NoError(t, legacyDoris.checkQuery(sysCtx, &QueryParam{Sql: "SELECT backup, lock, restore FROM host_metrics"}))
+		require.Error(t, legacyDoris.checkQuery(sysCtx, &QueryParam{Sql: "DROP TABLE users"}))
 	})
 }

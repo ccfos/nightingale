@@ -46,7 +46,7 @@ var writeKeywordRe = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE|DROP|CREATE
 //
 // 这类误杀只在匿名分享通道触发，表现为「分享出去的看板报错、自己登录看正常」，
 // 排查成本很高，所以宁可让这几个词走更精确的形态匹配。
-var writeStatementRe = regexp.MustCompile("(?i)\\b(REPLACE\\s+INTO|LOAD\\s+(DATA|XML|INFILE)|MERGE\\s+INTO|COPY\\s+\\w+\\s+(FROM|TO)\\b|CALL\\s+\\w|TRUNCATE\\s+(?:TABLE\\b|[\\w\"`]))")
+var writeStatementRe = regexp.MustCompile(`(?i)\b(REPLACE\s+INTO|LOAD\s+(DATA|XML|INFILE)|MERGE\s+INTO|COPY\s+\w+\s+(FROM|TO)\b|CALL\s+\w|TRUNCATE\s+TABLE\b)`)
 
 // MySQL / MariaDB / Doris 的可执行注释：/*!...*/、/*!50000 ...*/、/*M!...*/。
 // 注释符后紧跟 ! 或 M! 即认定，不做版本号解析——正常查询不需要这种写法。

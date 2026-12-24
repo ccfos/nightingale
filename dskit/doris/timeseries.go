@@ -59,9 +59,11 @@ func (d *Doris) QueryStream(ctx context.Context, query *QueryParam, limit int64,
 }
 
 func (d *Doris) checkQuery(ctx context.Context, query *QueryParam) error {
-	// 不可信调用方（匿名分享）与具备写/DDL 权限的系统用户路径走严格只读校验；
-	// 普通查询用户保持原有 DorisBannedOp 逻辑，避免误伤存量未加反引号的 backup/lock/restore 等列名。
-	if types.ReadOnlyEnforced(ctx) || types.UseSystemUser(ctx) {
+	// 不可信调用方（匿名分享）与实际切换到系统用户（doris.user_write）的路径走严格只读校验；
+	// 查询用户（含未配置 user_write 时系统路径回退到查询用户）保持原有 DorisBannedOp 逻辑，
+	// 避免误伤存量未加反引号的 backup/lock/restore 等列名。
+	_, _, usedSystem := d.resolveCreds(types.UseSystemUser(ctx))
+	if types.ReadOnlyEnforced(ctx) || usedSystem {
 		if err := sqlbase.ValidateReadOnly(query.Sql); err != nil {
 			return err
 		}
