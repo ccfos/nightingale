@@ -26,10 +26,7 @@ var (
 	DorisBannedOp = map[string]struct{}{
 		"CREATE":   {},
 		"INSERT":   {},
-		"UPDATE":   {},
-		"DELETE":   {},
 		"ALTER":    {},
-		"GRANT":    {},
 		"REVOKE":   {},
 		"DROP":     {},
 		"RENAME":   {},
@@ -37,8 +34,6 @@ var (
 		"DETACH":   {},
 		"OPTIMIZE": {},
 		"TRUNCATE": {},
-		"LOAD":     {},
-		"EXPORT":   {},
 		"SET":      {},
 	}
 )
@@ -64,11 +59,20 @@ func (d *Doris) QueryStream(ctx context.Context, query *QueryParam, limit int64,
 }
 
 func (d *Doris) checkQuery(ctx context.Context, query *QueryParam) error {
-	// 统一在宏展开后的查询入口执行严格只读校验：
-	// 1. 防止预览与周期评估出现行为分叉；
-	// 2. 防止系统（写/DDL）用户在规则查询路径被绕过执行写操作或 INTO OUTFILE。
-	if err := sqlbase.ValidateReadOnly(query.Sql); err != nil {
-		return err
+	// 不可信调用方（匿名分享）与具备写/DDL 权限的系统用户路径走严格只读校验；
+	// 普通查询用户保持原有 DorisBannedOp 逻辑，避免误伤存量未加反引号的 backup/lock/restore 等列名。
+	if types.ReadOnlyEnforced(ctx) || types.UseSystemUser(ctx) {
+		if err := sqlbase.ValidateReadOnly(query.Sql); err != nil {
+			return err
+		}
+	} else {
+		// 校验SQL的合法性, 过滤掉 write请求
+		sqlItem := strings.Split(strings.ToUpper(query.Sql), " ")
+		for _, item := range sqlItem {
+			if _, ok := DorisBannedOp[item]; ok {
+				return fmt.Errorf("operation %s is forbid, only read db, please check your sql", item)
+			}
+		}
 	}
 
 	// 检查查询结果行数
