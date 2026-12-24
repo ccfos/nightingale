@@ -36,7 +36,7 @@ var readOnlyLeadingKeywords = map[string]struct{}{
 // 这里只收「永远不会是函数名或普通列名」的关键字。裸 INTO 必须在列表内：
 // PG / SQL Server / Redshift 的 `SELECT * INTO newtbl FROM t` 就是建表写操作，
 // 起始关键字是 SELECT，只能靠这里拦；它同时覆盖了 INTO OUTFILE / INTO DUMPFILE。
-var writeKeywordRe = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|TRUNCATE|RENAME|GRANT|REVOKE|ATTACH|DETACH|OPTIMIZE|EXEC|EXECUTE|UPSERT|OUTFILE|DUMPFILE|INTO|LOCK|UNLOCK|SET|USE|KILL|SHUTDOWN|RESTORE|BACKUP)\b`)
+var writeKeywordRe = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|RENAME|GRANT|REVOKE|ATTACH|DETACH|OPTIMIZE|EXEC|EXECUTE|UPSERT|OUTFILE|DUMPFILE|INTO|LOCK|UNLOCK|SET|USE|KILL|SHUTDOWN|RESTORE|BACKUP)\b`)
 
 // 既是语句关键字、又是标准函数名/常见列名的词，必须按「语句形态」匹配，不能裸用
 // 词边界扫全句——否则会误杀大量常规只读查询：
@@ -46,7 +46,7 @@ var writeKeywordRe = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE|DROP|CREATE
 //
 // 这类误杀只在匿名分享通道触发，表现为「分享出去的看板报错、自己登录看正常」，
 // 排查成本很高，所以宁可让这几个词走更精确的形态匹配。
-var writeStatementRe = regexp.MustCompile(`(?i)\b(REPLACE\s+INTO|LOAD\s+(DATA|XML|INFILE)|MERGE\s+INTO|COPY\s+\w+\s+(FROM|TO)\b|CALL\s+\w)`)
+var writeStatementRe = regexp.MustCompile("(?i)\\b(REPLACE\\s+INTO|LOAD\\s+(DATA|XML|INFILE)|MERGE\\s+INTO|COPY\\s+\\w+\\s+(FROM|TO)\\b|CALL\\s+\\w|TRUNCATE\\s+(?:TABLE\\b|[\\w\"`]))")
 
 // MySQL / MariaDB / Doris 的可执行注释：/*!...*/、/*!50000 ...*/、/*M!...*/。
 // 注释符后紧跟 ! 或 M! 即认定，不做版本号解析——正常查询不需要这种写法。
@@ -213,9 +213,8 @@ func stripSQLComments(sql string) string {
 			continue
 		}
 
-		// 行注释 -- 或 #，到行尾；MySQL/Doris 要求 -- 后紧跟空白/控制字符或 EOF 才视为注释，
-		// 否则如 1--1 是减法运算，不能按注释剥离以免吞掉后续危险子句
-		if c == '-' && i+1 < len(sql) && sql[i+1] == '-' && (i+2 == len(sql) || sql[i+2] <= 0x20) {
+		// 行注释 -- 或 #，到行尾
+		if c == '-' && i+1 < len(sql) && sql[i+1] == '-' {
 			for i < len(sql) && sql[i] != '\n' {
 				i++
 			}

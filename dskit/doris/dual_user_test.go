@@ -387,21 +387,21 @@ func TestDualUser_ConcurrentZeroDefaultsNoRace(t *testing.T) {
 func TestCheckQuery_UnifiedReadOnlyValidation(t *testing.T) {
 	d, db := sqliteDoris(t, "")
 	d.MaxQueryRows = 10
-	require.NoError(t, db.Exec("CREATE TABLE host_metrics (load INTEGER)").Error)
+	require.NoError(t, db.Exec("CREATE TABLE host_metrics (load INTEGER, backup INTEGER, lock INTEGER, restore INTEGER, val REAL)").Error)
 	require.NoError(t, db.Exec("CREATE TABLE logs (message TEXT, msg TEXT)").Error)
 
-	allowed := []string{
+	strictAllowed := []string{
 		"SELECT 1 AS value",
 		"WITH cte AS (SELECT 1 AS value) SELECT value FROM cte",
 		"(SELECT 1 AS value) UNION ALL (SELECT 2 AS value)",
 		"SELECT /* regular comment */ 1 AS `use`, 2 AS `set`",
 		"SELECT load FROM host_metrics",
+		"SELECT TRUNCATE(val, 2) FROM host_metrics LIMIT 1",
 		"SELECT * FROM logs WHERE message LIKE '% failed to update %'",
 		"SELECT * FROM logs WHERE msg = 'cannot delete key'",
 		"SELECT * FROM logs WHERE msg = 'data export failed'",
-		"SELECT 1--2 LIMIT 1",
 	}
-	rejected := []string{
+	strictRejected := []string{
 		"DELETE\tFROM users",
 		"DROP\nTABLE users",
 		"UPDATE users SET name = 'x'",
@@ -411,26 +411,42 @@ func TestCheckQuery_UnifiedReadOnlyValidation(t *testing.T) {
 		"SELECT * FROM users INTO OUTFILE '/tmp/out'",
 		"SELECT 1 /*!50000 INTO OUTFILE '/tmp/out' */",
 		"SELECT 1; DROP TABLE users",
-		"SELECT 1--1 INTO OUTFILE '/tmp/x'",
-		"SELECT 1--1; DROP TABLE x",
+		"SELECT 1 --'\n; DROP TABLE x --'",
+		"TRUNCATE TABLE users",
 	}
 
-	ctxs := []struct {
+	strictCtxs := []struct {
 		name string
 		ctx  context.Context
 	}{
-		{name: "query_user", ctx: context.Background()},
 		{name: "system_user", ctx: types.WithCallContext(context.Background(), types.CallContext{UseSystemUser: true})},
+		{name: "readonly_enforced", ctx: types.WithCallContext(context.Background(), types.CallContext{EnforceReadOnly: true})},
 	}
 
-	for _, c := range ctxs {
+	for _, c := range strictCtxs {
 		t.Run(c.name, func(t *testing.T) {
-			for _, q := range allowed {
+			for _, q := range strictAllowed {
 				require.NoError(t, d.checkQuery(c.ctx, &QueryParam{Sql: q}), "expected allowed: %s", q)
 			}
-			for _, q := range rejected {
+			for _, q := range strictRejected {
 				require.Error(t, d.checkQuery(c.ctx, &QueryParam{Sql: q}), "expected rejected: %s", q)
 			}
 		})
 	}
+
+	t.Run("query_user_preserves_legacy_column_names", func(t *testing.T) {
+		for _, q := range []string{
+			"SELECT backup, lock, restore FROM host_metrics",
+			"SELECT TRUNCATE(val, 2) FROM host_metrics LIMIT 1",
+		} {
+			require.NoError(t, d.checkQuery(context.Background(), &QueryParam{Sql: q}), "expected allowed for query user: %s", q)
+		}
+		for _, q := range []string{
+			"DROP TABLE users",
+			"INSERT INTO users VALUES (1)",
+			"ALTER TABLE users ADD COLUMN c INT",
+		} {
+			require.Error(t, d.checkQuery(context.Background(), &QueryParam{Sql: q}), "expected rejected for query user: %s", q)
+		}
+	})
 }

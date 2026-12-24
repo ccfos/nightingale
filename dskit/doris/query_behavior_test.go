@@ -202,7 +202,7 @@ func TestQuery_RejectsWriteStatements(t *testing.T) {
 
 	rows, err := d.Query(context.Background(), &QueryParam{Sql: "DROP TABLE users"})
 
-	require.ErrorContains(t, err, "only read-only statements are allowed")
+	require.ErrorContains(t, err, "operation DROP is forbid")
 	require.Nil(t, rows)
 }
 
