@@ -38,7 +38,8 @@ type alertRuleDetailResult struct {
 	PromQl        string            `json:"prom_ql,omitempty"`
 	RuleConfig    interface{}       `json:"rule_config,omitempty"`
 	EvalInterval  int               `json:"eval_interval,omitempty"`
-	ForDuration   int               `json:"for_duration,omitempty"`
+	CronPattern   string            `json:"cron_pattern,omitempty"`
+	ForDuration   int               `json:"for_duration"`
 	AppendTags    []string          `json:"append_tags,omitempty"`
 	Annotations   map[string]string `json:"annotations,omitempty"`
 	RunbookUrl    string            `json:"runbook_url,omitempty"`
@@ -336,6 +337,7 @@ func getAlertRuleDetail(_ context.Context, deps *aiagent.ToolDeps, args map[stri
 		PromQl:        rule.PromQl,
 		RuleConfig:    rule.RuleConfigJson,
 		EvalInterval:  rule.PromEvalInterval,
+		CronPattern:   rule.CronPattern,
 		ForDuration:   rule.PromForDuration,
 		AppendTags:    rule.AppendTagsJSON,
 		Annotations:   rule.AnnotationsJSON,
