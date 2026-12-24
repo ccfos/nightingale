@@ -43,7 +43,7 @@ type Doris struct {
 	MaxQueryRows    int    `json:"doris.max_query_rows" mapstructure:"doris.max_query_rows"`
 	ClusterName     string `json:"doris.cluster_name" mapstructure:"doris.cluster_name"`
 	EnableWrite     bool   `json:"doris.enable_write" mapstructure:"doris.enable_write"`
-	// 内置（系统）用户，用于后台规则评估、灭火图计算与数据写入/DDL；保留 doris.user_write 键名以兼容存量配置
+	// 系统用户，用于后台规则评估与数据写入/DDL；保留 doris.user_write 键名以兼容存量配置
 	UserWrite     string `json:"doris.user_write" mapstructure:"doris.user_write"`
 	PasswordWrite string `json:"doris.password_write" mapstructure:"doris.password_write"`
 }
