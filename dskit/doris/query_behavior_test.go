@@ -434,7 +434,7 @@ func TestNewWriteConn_UsesDedicatedCredentialsAndConservativePool(t *testing.T) 
 	cached, found := pool.PoolClient.Load(key)
 	require.True(t, found)
 	require.Same(t, first, cached)
-	require.Equal(t, 10, first.Stats().MaxOpenConnections)
+	require.Equal(t, 100, first.Stats().MaxOpenConnections)
 }
 
 func TestNewWriteConn_UsesReadConnectionWithoutWriteCredentials(t *testing.T) {

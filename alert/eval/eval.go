@@ -1713,9 +1713,10 @@ func (arw *AlertRuleWorker) GetAnomalyPoint(rule *models.AlertRule, dsId int64) 
 
 			ctx := context.WithValue(context.Background(), "delay", int64(rule.Delay))
 			ctx = dskittypes.WithCallContext(ctx, dskittypes.CallContext{
-				DatasourceID: dsId,
-				Operator:     "alert_rule",
-				RuleID:       rule.Id,
+				DatasourceID:  dsId,
+				Operator:      "alert_rule",
+				RuleID:        rule.Id,
+				UseSystemUser: true,
 			})
 			queryStart := time.Now()
 			series, err := plug.QueryData(ctx, query)
