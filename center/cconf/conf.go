@@ -16,6 +16,7 @@ type Center struct {
 	// by /api/n9e/agents/categraf/download. Relative paths resolve against the
 	// working directory.
 	AgentsDir                 string
+	CategrafVersion           string
 	I18NHeaderKey             string
 	MetricDesc                MetricDescType
 	AnonymousAccess           AnonymousAccess

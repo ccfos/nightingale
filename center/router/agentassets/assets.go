@@ -8,10 +8,8 @@ import (
 	"strings"
 )
 
-// categrafVersionRaw is the single source of truth for which categraf release
-// is bundled. scripts/download_categraf.sh reads the SAME file, so the tarball
-// staged on disk and the version this binary reports can never drift apart.
-// Bumping categraf is a one-line edit to categraf.version.
+// scripts/download_categraf.sh reads the same default tag at release time.
+// Center.CategrafVersion overrides it at runtime for operator-managed packages.
 //
 //go:embed categraf.version
 var categrafVersionRaw string

@@ -1,13 +1,17 @@
 package router
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/ccfos/nightingale/v6/center/router/agentassets"
+	"github.com/ccfos/nightingale/v6/pkg/aop"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 )
 
 // The install script is fetched anonymously and piped into `sudo bash`, and the
@@ -167,6 +171,47 @@ func TestCategrafInstallScript(t *testing.T) {
 		if w.Header().Get("Content-Length") != strconv.Itoa(len(body)) {
 			t.Errorf("%s: install.sh must send a Content-Length so a truncated "+
 				"transfer fails in curl instead of reaching bash", tc.name)
+		}
+	}
+}
+
+func TestCategrafInstallVersion(t *testing.T) {
+	rt := &Router{}
+	rt.Center.AgentsDir = t.TempDir()
+	engine := gin.New()
+	engine.Use(aop.Recovery())
+	engine.GET("/meta", rt.categrafMeta)
+	engine.GET("/install.sh", rt.categrafInstallScript)
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		return w
+	}
+
+	for _, tc := range []struct{ configured, want string }{
+		{"", agentassets.CategrafVersion()},
+		{"v0.5.26", "v0.5.26"},
+		{"v1.2.3-rc.1", "v1.2.3-rc.1"},
+	} {
+		rt.Center.CategrafVersion = tc.configured
+		meta := get("/meta")
+		var dat struct{ Version string }
+		require.Empty(t, identityReply(t, meta, &dat))
+		require.Equal(t, tc.want, dat.Version)
+		require.Equal(t, "no-store", meta.Header().Get("Cache-Control"))
+
+		script := get("/install.sh")
+		require.Equal(t, http.StatusOK, script.Code)
+		require.Contains(t, script.Body.String(), "CATEGRAF_VERSION='"+tc.want+"'")
+	}
+
+	for _, invalid := range []string{"latest", "v1.2", "v1.2.3/other", "v1.2.3'\nexit 0\n'"} {
+		rt.Center.CategrafVersion = invalid
+		for _, path := range []string{"/meta", "/install.sh"} {
+			w := get(path)
+			require.Equal(t, http.StatusInternalServerError, w.Code, "%s with %q", path, invalid)
+			require.Contains(t, w.Body.String(), "Center.CategrafVersion")
+			require.NotContains(t, w.Body.String(), invalid)
 		}
 	}
 }
