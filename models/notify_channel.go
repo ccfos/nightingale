@@ -71,6 +71,7 @@ type RequestConfig struct {
 	MattermostWebhookRequestConfig *MattermostWebhookRequestConfig `json:"mattermostwebhook_request_config,omitempty" gorm:"serializer:json"`
 	TeamsRequestConfig             *TeamsRequestConfig             `json:"teams_request_config,omitempty" gorm:"serializer:json"`
 	TwilioRequestConfig            *TwilioRequestConfig            `json:"twilio_request_config,omitempty" gorm:"serializer:json"`
+	FarazSMSRequestConfig          *FarazSMSRequestConfig          `json:"farazsms_request_config,omitempty" gorm:"serializer:json"`
 	PushoverRequestConfig          *PushoverRequestConfig          `json:"pushover_request_config,omitempty" gorm:"serializer:json"`
 	NtfyRequestConfig              *NtfyRequestConfig              `json:"ntfy_request_config,omitempty" gorm:"serializer:json"`
 	SplunkOnCallRequestConfig      *SplunkOnCallRequestConfig      `json:"splunk_oncall_request_config,omitempty" gorm:"serializer:json"`
@@ -125,6 +126,7 @@ const (
 	RequestTypeMattermostWebhook = "mattermostwebhook"
 	RequestTypeTeams             = "teams"
 	RequestTypeTwilio            = "twilio"
+	RequestTypeFarazSMS          = "farazsms"
 	RequestTypePushover          = "pushover"
 	RequestTypeNtfy              = "ntfy"
 	RequestTypeSplunkOnCall      = "splunk_oncall"
@@ -140,6 +142,7 @@ var nativeRequestTypes = map[string]struct{}{
 	RequestTypeMattermostWebhook: {},
 	RequestTypeTeams:             {},
 	RequestTypeTwilio:            {},
+	RequestTypeFarazSMS:          {},
 	RequestTypePushover:          {},
 	RequestTypeNtfy:              {},
 	RequestTypeSplunkOnCall:      {},
@@ -220,6 +223,17 @@ type TwilioRequestConfig struct {
 	MessagingServiceSID string `json:"messaging_service_sid"` // SMS only, alternative to From
 	Voice               string `json:"voice"`                 // default woman
 	Language            string `json:"language"`              // default en-US
+	NativeNetworkConfig
+}
+
+// FarazSMSRequestConfig holds Faraz SMS credentials and sender settings shared by
+// the recipients selected in each rule. Mode is simple (default) or pattern.
+type FarazSMSRequestConfig struct {
+	ApiKey      string `json:"api_key"`
+	LineNumber  string `json:"line_number"`
+	Mode        string `json:"mode"`         // simple (default) | pattern
+	PatternCode string `json:"pattern_code"` // required when mode is pattern
+	BaseURL     string `json:"base_url"`     // empty means https://api.farazsms.com
 	NativeNetworkConfig
 }
 
@@ -314,6 +328,10 @@ func (rc *RequestConfig) NativeNetwork(requestType string) *NativeNetworkConfig 
 	case RequestTypeTwilio:
 		if rc.TwilioRequestConfig != nil {
 			return &rc.TwilioRequestConfig.NativeNetworkConfig
+		}
+	case RequestTypeFarazSMS:
+		if rc.FarazSMSRequestConfig != nil {
+			return &rc.FarazSMSRequestConfig.NativeNetworkConfig
 		}
 	case RequestTypePushover:
 		if rc.PushoverRequestConfig != nil {
@@ -687,7 +705,7 @@ func (ncc *NotifyChannelConfig) Verify() error {
 		ncc.RequestType != "feishuapp" &&
 		ncc.RequestType != "wecomapp" &&
 		!IsNativeRequestType(ncc.RequestType) {
-		return errors.New("invalid request type, must be one of 'http', 'smtp', 'script', 'flashduty', 'pagerduty', 'feishuapp', 'wecomapp', 'jira', 'discord', 'jsm_alert', 'slackwebhook', 'mattermostwebhook', 'teams', 'twilio', 'pushover', 'ntfy', 'splunk_oncall', 'line', 'bark'")
+		return errors.New("invalid request type, must be one of 'http', 'smtp', 'script', 'flashduty', 'pagerduty', 'feishuapp', 'wecomapp', 'jira', 'discord', 'jsm_alert', 'slackwebhook', 'mattermostwebhook', 'teams', 'twilio', 'farazsms', 'pushover', 'ntfy', 'splunk_oncall', 'line', 'bark'")
 	}
 
 	if ncc.ParamConfig != nil {

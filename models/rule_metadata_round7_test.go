@@ -57,6 +57,7 @@ func TestAlertRuleVerify_RejectsNonnumericNotifyGroup(t *testing.T) {
 func TestRequestConfig_NativeNetworkSelectsProviderSettings(t *testing.T) {
 	config := &RequestConfig{
 		TwilioRequestConfig:       &TwilioRequestConfig{NativeNetworkConfig: NativeNetworkConfig{Timeout: 101}},
+		FarazSMSRequestConfig:     &FarazSMSRequestConfig{NativeNetworkConfig: NativeNetworkConfig{Timeout: 106}},
 		PushoverRequestConfig:     &PushoverRequestConfig{NativeNetworkConfig: NativeNetworkConfig{Timeout: 102}},
 		SplunkOnCallRequestConfig: &SplunkOnCallRequestConfig{NativeNetworkConfig: NativeNetworkConfig{Timeout: 103}},
 		LineRequestConfig:         &LineRequestConfig{NativeNetworkConfig: NativeNetworkConfig{Timeout: 104}},
@@ -67,6 +68,7 @@ func TestRequestConfig_NativeNetworkSelectsProviderSettings(t *testing.T) {
 		want *NativeNetworkConfig
 	}{
 		{name: RequestTypeTwilio, want: &config.TwilioRequestConfig.NativeNetworkConfig},
+		{name: RequestTypeFarazSMS, want: &config.FarazSMSRequestConfig.NativeNetworkConfig},
 		{name: RequestTypePushover, want: &config.PushoverRequestConfig.NativeNetworkConfig},
 		{name: RequestTypeSplunkOnCall, want: &config.SplunkOnCallRequestConfig.NativeNetworkConfig},
 		{name: RequestTypeLine, want: &config.LineRequestConfig.NativeNetworkConfig},

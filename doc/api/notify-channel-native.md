@@ -182,6 +182,25 @@ Sources: [Messages](https://www.twilio.com/docs/messaging/api/message-resource),
 
 For new Twilio trials, custom SMS bodies can be restricted to Twilio-provided examples. Full alert-text testing requires an account that permits custom SMS content. Trial Voice supports `<Say>` with trial restrictions; verify the account's allowed destinations and API parameters before live testing. See [Twilio trial restrictions](https://www.twilio.com/docs/usage/trials) and [SMS trial API](https://www.twilio.com/docs/usage/trials/try-out-sms).
 
+## Faraz SMS
+
+`ident=farazsms`, `request_type=farazsms`. Create a media type with `request_config.farazsms_request_config`:
+
+| Field | Description |
+|---|---|
+| `api_key` | Faraz SMS API key, sent as the `Api-Key` header; supports variable references |
+| `line_number` | Sender line number |
+| `mode` | `simple` (default) or `pattern` |
+| `pattern_code` | Required in pattern mode; the pattern UID from the Faraz SMS panel |
+| `base_url` | Optional, defaults to `https://api.farazsms.com` |
+| `proxy`, `timeout`, `retry_times`, `retry_sleep` | Shared network fields |
+
+Set `param_config.user_info.contact_key=phone`; rules select `user_ids` / `user_group_ids`. Credential-bearing Faraz SMS channels are created by the user, not seeded with placeholder credentials.
+
+Simple mode posts one JSON body to `POST /ws/v1/sms/simple` with `text` (the rendered `content` template), `recipients`, `line_number` and `number_format=english`. Pattern mode posts once per recipient to `POST /ws/v1/sms/pattern` with `code`, `attributes` (template fields plus rule custom params), `recipient`, `line_number` and `number_format=english`. Both calls send `Content-Type: application/json` and `Accept: application/json`. Success requires HTTP 2xx and `"status":"success"`. 4xx responses are not retried; 429 and 5xx responses are retried.
+
+Sources: [Faraz SMS](https://farazsms.com), [Faraz SMS API docs](https://docs.farazsms.com).
+
 ## Pushover
 
 `ident=pushover`, `request_type=pushover`. Create a media type with `request_config.pushover_request_config`:

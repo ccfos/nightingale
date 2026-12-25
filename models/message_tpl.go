@@ -699,9 +699,10 @@ var NewTplMap = map[string]string{
 {{end}}*Started*  {{if $event.IsRecovered}}<!date^{{$event.FirstTriggerTime}}^{date_short_pretty} at {time}|{{timeformat $event.FirstTriggerTime}}>{{else}}<!date^{{$event.FirstTriggerTime}}^{ago}|{{humanizeDurationInterface (sub now.Unix $event.FirstTriggerTime)}} ago> (<!date^{{$event.FirstTriggerTime}}^{date_short_pretty} at {time}|{{timeformat $event.FirstTriggerTime}}>){{end}}{{if and $event.RuleNote (not $event.IsRecovered)}}
 *Note*  {{slackEscape $event.RuleNote}}{{end}}
 <{{.domain}}/share/alert-his-events/{{$event.Id}}|Event details>{{if not $event.IsRecovered}}   <{{.domain}}/alert-mutes/add?__event_id={{$event.Id}}|Silence 1h>{{end}}   <{{.domain}}/metric/explorer?__event_id={{$event.Id}}&mode=graph|View graph>`,
-	Discord: markdownAlertContent,
-	Teams:   teamsAlertContent,
-	Twilio:  `Nightingale: S{{$event.Severity}} {{if $event.IsRecovered}}Recovered{{else}}Triggered{{end}}. {{$event.RuleName}}.{{if $event.TargetIdent}} Target: {{$event.TargetIdent}}.{{end}}{{if and $event.TriggerValue (not $event.IsRecovered)}} Value: {{$event.TriggerValue}}.{{end}}`,
+	Discord:  markdownAlertContent,
+	Teams:    teamsAlertContent,
+	Twilio:   `Nightingale: S{{$event.Severity}} {{if $event.IsRecovered}}Recovered{{else}}Triggered{{end}}. {{$event.RuleName}}.{{if $event.TargetIdent}} Target: {{$event.TargetIdent}}.{{end}}{{if and $event.TriggerValue (not $event.IsRecovered)}} Value: {{$event.TriggerValue}}.{{end}}`,
+	FarazSMS: `Nightingale: S{{$event.Severity}} {{if $event.IsRecovered}}Recovered{{else}}Triggered{{end}}. {{$event.RuleName}}.{{if $event.TargetIdent}} Target: {{$event.TargetIdent}}.{{end}}{{if and $event.TriggerValue (not $event.IsRecovered)}} Value: {{$event.TriggerValue}}.{{end}}`,
 
 	Pushover: plainAlertContent,
 	Ntfy:     plainAlertContent,
@@ -730,6 +731,7 @@ Mute for 1 Hour: {{.domain}}/alert-mutes/add?__event_id={{$event.Id}}`,
 var MsgTplMap = []MessageTemplate{
 	{Name: "Microsoft Teams", Ident: Teams, Weight: 19, Content: map[string]string{"content": NewTplMap[Teams]}},
 	{Name: "Twilio", Ident: Twilio, Weight: 20, Content: map[string]string{"content": NewTplMap[Twilio]}},
+	{Name: "Faraz SMS", Ident: FarazSMS, Weight: 21, Content: map[string]string{"content": NewTplMap[FarazSMS]}},
 	{Name: "Pushover", Ident: Pushover, Weight: 22, Content: map[string]string{"content": NewTplMap[Pushover]}},
 	{Name: "ntfy", Ident: Ntfy, Weight: 23, Content: map[string]string{"content": NewTplMap[Ntfy]}},
 	{Name: "Splunk On-Call", Ident: SplunkOnCall, Weight: 24, Content: map[string]string{"title": JiraTitle, "content": NewTplMap[Jira]}},
@@ -3469,6 +3471,7 @@ Silenciar por 1 hora: {{.domain}}/alert-mutes/add?__event_id={{$event.Id}}`,
 var MsgTplMapEn = []MessageTemplate{
 	{Name: "Microsoft Teams", Ident: Teams + "-en", NotifyChannelIdent: Teams, Lang: MsgTplLangEn, Weight: 19, Content: map[string]string{"content": NewTplMap[Teams]}},
 	{Name: "Twilio", Ident: Twilio + "-en", NotifyChannelIdent: Twilio, Lang: MsgTplLangEn, Weight: 20, Content: map[string]string{"content": NewTplMap[Twilio]}},
+	{Name: "Faraz SMS", Ident: FarazSMS + "-en", NotifyChannelIdent: FarazSMS, Lang: MsgTplLangEn, Weight: 21, Content: map[string]string{"content": NewTplMap[FarazSMS]}},
 	{Name: "Pushover", Ident: Pushover + "-en", NotifyChannelIdent: Pushover, Lang: MsgTplLangEn, Weight: 22, Content: map[string]string{"content": NewTplMap[Pushover]}},
 	{Name: "ntfy", Ident: Ntfy + "-en", NotifyChannelIdent: Ntfy, Lang: MsgTplLangEn, Weight: 23, Content: map[string]string{"content": NewTplMap[Ntfy]}},
 	{Name: "Splunk On-Call", Ident: SplunkOnCall + "-en", NotifyChannelIdent: SplunkOnCall, Lang: MsgTplLangEn, Weight: 24, Content: map[string]string{"title": JiraTitle, "content": NewTplMap[Jira]}},
@@ -3501,6 +3504,7 @@ var MsgTplMapEn = []MessageTemplate{
 var MsgTplMapJa = []MessageTemplate{
 	{Name: "Microsoft Teams", Ident: Teams + "-ja", NotifyChannelIdent: Teams, Lang: MsgTplLangJa, Weight: 19, Content: map[string]string{"content": NewTplMap[Teams]}},
 	{Name: "Twilio", Ident: Twilio + "-ja", NotifyChannelIdent: Twilio, Lang: MsgTplLangJa, Weight: 20, Content: map[string]string{"content": NewTplMap[Twilio]}},
+	{Name: "Faraz SMS", Ident: FarazSMS + "-ja", NotifyChannelIdent: FarazSMS, Lang: MsgTplLangJa, Weight: 21, Content: map[string]string{"content": NewTplMap[FarazSMS]}},
 	{Name: "Pushover", Ident: Pushover + "-ja", NotifyChannelIdent: Pushover, Lang: MsgTplLangJa, Weight: 22, Content: map[string]string{"content": NewTplMap[Pushover]}},
 	{Name: "ntfy", Ident: Ntfy + "-ja", NotifyChannelIdent: Ntfy, Lang: MsgTplLangJa, Weight: 23, Content: map[string]string{"content": NewTplMap[Ntfy]}},
 	{Name: "Splunk On-Call", Ident: SplunkOnCall + "-ja", NotifyChannelIdent: SplunkOnCall, Lang: MsgTplLangJa, Weight: 24, Content: map[string]string{"title": JiraTitle, "content": NewTplMap[Jira]}},
@@ -3533,6 +3537,7 @@ var MsgTplMapJa = []MessageTemplate{
 var MsgTplMapRu = []MessageTemplate{
 	{Name: "Microsoft Teams", Ident: Teams + "-ru", NotifyChannelIdent: Teams, Lang: MsgTplLangRu, Weight: 19, Content: map[string]string{"content": NewTplMap[Teams]}},
 	{Name: "Twilio", Ident: Twilio + "-ru", NotifyChannelIdent: Twilio, Lang: MsgTplLangRu, Weight: 20, Content: map[string]string{"content": NewTplMap[Twilio]}},
+	{Name: "Faraz SMS", Ident: FarazSMS + "-ru", NotifyChannelIdent: FarazSMS, Lang: MsgTplLangRu, Weight: 21, Content: map[string]string{"content": NewTplMap[FarazSMS]}},
 	{Name: "Pushover", Ident: Pushover + "-ru", NotifyChannelIdent: Pushover, Lang: MsgTplLangRu, Weight: 22, Content: map[string]string{"content": NewTplMap[Pushover]}},
 	{Name: "ntfy", Ident: Ntfy + "-ru", NotifyChannelIdent: Ntfy, Lang: MsgTplLangRu, Weight: 23, Content: map[string]string{"content": NewTplMap[Ntfy]}},
 	{Name: "Splunk On-Call", Ident: SplunkOnCall + "-ru", NotifyChannelIdent: SplunkOnCall, Lang: MsgTplLangRu, Weight: 24, Content: map[string]string{"title": JiraTitle, "content": NewTplMap[Jira]}},
@@ -3565,6 +3570,7 @@ var MsgTplMapRu = []MessageTemplate{
 var MsgTplMapFr = []MessageTemplate{
 	{Name: "Microsoft Teams", Ident: Teams + "-fr", NotifyChannelIdent: Teams, Lang: MsgTplLangFr, Weight: 19, Content: map[string]string{"content": NewTplMap[Teams]}},
 	{Name: "Twilio", Ident: Twilio + "-fr", NotifyChannelIdent: Twilio, Lang: MsgTplLangFr, Weight: 20, Content: map[string]string{"content": NewTplMap[Twilio]}},
+	{Name: "Faraz SMS", Ident: FarazSMS + "-fr", NotifyChannelIdent: FarazSMS, Lang: MsgTplLangFr, Weight: 21, Content: map[string]string{"content": NewTplMap[FarazSMS]}},
 	{Name: "Pushover", Ident: Pushover + "-fr", NotifyChannelIdent: Pushover, Lang: MsgTplLangFr, Weight: 22, Content: map[string]string{"content": NewTplMap[Pushover]}},
 	{Name: "ntfy", Ident: Ntfy + "-fr", NotifyChannelIdent: Ntfy, Lang: MsgTplLangFr, Weight: 23, Content: map[string]string{"content": NewTplMap[Ntfy]}},
 	{Name: "Splunk On-Call", Ident: SplunkOnCall + "-fr", NotifyChannelIdent: SplunkOnCall, Lang: MsgTplLangFr, Weight: 24, Content: map[string]string{"title": JiraTitle, "content": NewTplMap[Jira]}},
@@ -3597,6 +3603,7 @@ var MsgTplMapFr = []MessageTemplate{
 var MsgTplMapKo = []MessageTemplate{
 	{Name: "Microsoft Teams", Ident: Teams + "-ko", NotifyChannelIdent: Teams, Lang: MsgTplLangKo, Weight: 19, Content: map[string]string{"content": NewTplMap[Teams]}},
 	{Name: "Twilio", Ident: Twilio + "-ko", NotifyChannelIdent: Twilio, Lang: MsgTplLangKo, Weight: 20, Content: map[string]string{"content": NewTplMap[Twilio]}},
+	{Name: "Faraz SMS", Ident: FarazSMS + "-ko", NotifyChannelIdent: FarazSMS, Lang: MsgTplLangKo, Weight: 21, Content: map[string]string{"content": NewTplMap[FarazSMS]}},
 	{Name: "Pushover", Ident: Pushover + "-ko", NotifyChannelIdent: Pushover, Lang: MsgTplLangKo, Weight: 22, Content: map[string]string{"content": NewTplMap[Pushover]}},
 	{Name: "ntfy", Ident: Ntfy + "-ko", NotifyChannelIdent: Ntfy, Lang: MsgTplLangKo, Weight: 23, Content: map[string]string{"content": NewTplMap[Ntfy]}},
 	{Name: "Splunk On-Call", Ident: SplunkOnCall + "-ko", NotifyChannelIdent: SplunkOnCall, Lang: MsgTplLangKo, Weight: 24, Content: map[string]string{"title": JiraTitle, "content": NewTplMap[Jira]}},
@@ -3629,6 +3636,7 @@ var MsgTplMapKo = []MessageTemplate{
 var MsgTplMapId = []MessageTemplate{
 	{Name: "Microsoft Teams", Ident: Teams + "-id", NotifyChannelIdent: Teams, Lang: MsgTplLangId, Weight: 19, Content: map[string]string{"content": NewTplMap[Teams]}},
 	{Name: "Twilio", Ident: Twilio + "-id", NotifyChannelIdent: Twilio, Lang: MsgTplLangId, Weight: 20, Content: map[string]string{"content": NewTplMap[Twilio]}},
+	{Name: "Faraz SMS", Ident: FarazSMS + "-id", NotifyChannelIdent: FarazSMS, Lang: MsgTplLangId, Weight: 21, Content: map[string]string{"content": NewTplMap[FarazSMS]}},
 	{Name: "Pushover", Ident: Pushover + "-id", NotifyChannelIdent: Pushover, Lang: MsgTplLangId, Weight: 22, Content: map[string]string{"content": NewTplMap[Pushover]}},
 	{Name: "ntfy", Ident: Ntfy + "-id", NotifyChannelIdent: Ntfy, Lang: MsgTplLangId, Weight: 23, Content: map[string]string{"content": NewTplMap[Ntfy]}},
 	{Name: "Splunk On-Call", Ident: SplunkOnCall + "-id", NotifyChannelIdent: SplunkOnCall, Lang: MsgTplLangId, Weight: 24, Content: map[string]string{"title": JiraTitle, "content": NewTplMap[Jira]}},
@@ -3661,6 +3669,7 @@ var MsgTplMapId = []MessageTemplate{
 var MsgTplMapEs = []MessageTemplate{
 	{Name: "Microsoft Teams", Ident: Teams + "-es", NotifyChannelIdent: Teams, Lang: MsgTplLangEs, Weight: 19, Content: map[string]string{"content": NewTplMap[Teams]}},
 	{Name: "Twilio", Ident: Twilio + "-es", NotifyChannelIdent: Twilio, Lang: MsgTplLangEs, Weight: 20, Content: map[string]string{"content": NewTplMap[Twilio]}},
+	{Name: "Faraz SMS", Ident: FarazSMS + "-es", NotifyChannelIdent: FarazSMS, Lang: MsgTplLangEs, Weight: 21, Content: map[string]string{"content": NewTplMap[FarazSMS]}},
 	{Name: "Pushover", Ident: Pushover + "-es", NotifyChannelIdent: Pushover, Lang: MsgTplLangEs, Weight: 22, Content: map[string]string{"content": NewTplMap[Pushover]}},
 	{Name: "ntfy", Ident: Ntfy + "-es", NotifyChannelIdent: Ntfy, Lang: MsgTplLangEs, Weight: 23, Content: map[string]string{"content": NewTplMap[Ntfy]}},
 	{Name: "Splunk On-Call", Ident: SplunkOnCall + "-es", NotifyChannelIdent: SplunkOnCall, Lang: MsgTplLangEs, Weight: 24, Content: map[string]string{"title": JiraTitle, "content": NewTplMap[Jira]}},
@@ -3693,6 +3702,7 @@ var MsgTplMapEs = []MessageTemplate{
 var MsgTplMapPt = []MessageTemplate{
 	{Name: "Microsoft Teams", Ident: Teams + "-pt", NotifyChannelIdent: Teams, Lang: MsgTplLangPt, Weight: 19, Content: map[string]string{"content": NewTplMap[Teams]}},
 	{Name: "Twilio", Ident: Twilio + "-pt", NotifyChannelIdent: Twilio, Lang: MsgTplLangPt, Weight: 20, Content: map[string]string{"content": NewTplMap[Twilio]}},
+	{Name: "Faraz SMS", Ident: FarazSMS + "-pt", NotifyChannelIdent: FarazSMS, Lang: MsgTplLangPt, Weight: 21, Content: map[string]string{"content": NewTplMap[FarazSMS]}},
 	{Name: "Pushover", Ident: Pushover + "-pt", NotifyChannelIdent: Pushover, Lang: MsgTplLangPt, Weight: 22, Content: map[string]string{"content": NewTplMap[Pushover]}},
 	{Name: "ntfy", Ident: Ntfy + "-pt", NotifyChannelIdent: Ntfy, Lang: MsgTplLangPt, Weight: 23, Content: map[string]string{"content": NewTplMap[Ntfy]}},
 	{Name: "Splunk On-Call", Ident: SplunkOnCall + "-pt", NotifyChannelIdent: SplunkOnCall, Lang: MsgTplLangPt, Weight: 24, Content: map[string]string{"title": JiraTitle, "content": NewTplMap[Jira]}},

@@ -158,7 +158,7 @@ func TestRequestConfig_NativeNetworkReturnsNilForAbsentConfiguration(t *testing.
 	require.Nil(t, absent.NativeNetwork(RequestTypeTeams))
 	config := &RequestConfig{}
 	for _, requestType := range []string{
-		RequestTypeTeams, RequestTypeTwilio, RequestTypePushover, RequestTypeNtfy,
+		RequestTypeTeams, RequestTypeTwilio, RequestTypeFarazSMS, RequestTypePushover, RequestTypeNtfy,
 		RequestTypeSplunkOnCall, RequestTypeLine, RequestTypeJira, RequestTypeDiscord,
 		RequestTypeJSMAlert, RequestTypeSlackWebhook, RequestTypeMattermostWebhook, "unsupported",
 	} {

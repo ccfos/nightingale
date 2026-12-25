@@ -31,6 +31,7 @@ func init() {
 	DefaultRegistry.Register(&MattermostWebhookProvider{})
 	DefaultRegistry.Register(&TeamsProvider{})
 	DefaultRegistry.Register(&TwilioProvider{})
+	DefaultRegistry.Register(&FarazSMSProvider{})
 	DefaultRegistry.Register(&PushoverProvider{})
 	DefaultRegistry.Register(&NtfyProvider{})
 	DefaultRegistry.Register(&SplunkOnCallProvider{})

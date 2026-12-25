@@ -51,6 +51,7 @@ const (
 	JSMAlert          = "jsm_alert"
 	Teams             = "teams"
 	Twilio            = "twilio"
+	FarazSMS          = "farazsms"
 	Pushover          = "pushover"
 	Ntfy              = "ntfy"
 	SplunkOnCall      = "splunk_oncall"
