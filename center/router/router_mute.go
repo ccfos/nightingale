@@ -168,6 +168,14 @@ func (rt *Router) alertMuteAddByService(c *gin.Context) {
 	ginx.NewRender(c).Data(f.Id, err)
 }
 
+func (rt *Router) alertMuteDelByService(c *gin.Context) {
+	var f idsForm
+	ginx.BindJSON(c, &f)
+	f.Verify()
+
+	ginx.NewRender(c).Message(models.AlertMuteDel(rt.Ctx, f.Ids))
+}
+
 func (rt *Router) alertMuteDel(c *gin.Context) {
 	var f idsForm
 	ginx.BindJSON(c, &f)

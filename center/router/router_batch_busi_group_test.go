@@ -159,6 +159,22 @@ func TestBatchDeletes_KeepObjectsOfOtherGroups(t *testing.T) {
 	}
 }
 
+func TestServiceAlertMuteDelete_UsesIDsWithoutGroupParam(t *testing.T) {
+	rt := batchGroupRouter(t)
+	rt.HTTP.A2A.Disable = true
+	rt.HTTP.APIForService.Enable = true
+	engine := mountedRouterEngine(t, rt)
+	before := tableRows(t, rt, "alert_mute")
+	req := httptest.NewRequest(http.MethodDelete, "/v1/n9e/alert-mutes", bytes.NewBufferString(`{"ids":[2]}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+
+	engine.ServeHTTP(w, req)
+
+	require.Empty(t, boardOwnerReply(t, w, nil))
+	require.Equal(t, before[:1], tableRows(t, rt, "alert_mute"))
+}
+
 func TestTaskTplWrites_CheckGroupOfTemplate(t *testing.T) {
 	form := taskTplForm{Title: "changed", Script: "echo changed"}
 	cases := []struct {
