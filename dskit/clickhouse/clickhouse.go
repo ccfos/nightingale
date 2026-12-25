@@ -17,6 +17,7 @@ import (
 	"github.com/toolkits/pkg/logger"
 	ckDriver "gorm.io/driver/clickhouse"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 const (
@@ -122,6 +123,9 @@ func (c *Clickhouse) InitCli() error {
 					DontSupportRenameColumn:   true,
 					SkipInitializeWithVersion: false,
 				}),
+			&gorm.Config{
+				Logger: gormlogger.Discard,
+			},
 		)
 		if err != nil {
 			return err
@@ -191,6 +195,9 @@ func (c *Clickhouse) InitCli() error {
 				DontSupportRenameColumn:   true,
 				SkipInitializeWithVersion: false,
 			}),
+		&gorm.Config{
+			Logger: gormlogger.Discard,
+		},
 	)
 	if err != nil {
 		return err
