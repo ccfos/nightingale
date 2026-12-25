@@ -912,7 +912,7 @@ func (rt *Router) Config(r *gin.Engine) {
 			service.GET("/alert-mutes", rt.alertMuteGets)
 			service.GET("/active-alert-mutes", rt.activeAlertMuteGets)
 			service.POST("/alert-mutes", rt.alertMuteAddByService)
-			service.DELETE("/alert-mutes", rt.alertMuteDel)
+			service.DELETE("/alert-mutes", rt.alertMuteDelByService)
 
 			service.GET("/alert-cur-events", rt.alertCurEventsList)
 			service.GET("/alert-cur-events-get-by-rid", rt.alertCurEventsGetByRid)

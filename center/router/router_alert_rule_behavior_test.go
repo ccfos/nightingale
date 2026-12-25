@@ -393,9 +393,10 @@ func TestAlertRulePutFields_ValidatesCronBeforeWriting(t *testing.T) {
 			)
 			original := seedBehaviorRule(t, rt, "keep", 1)
 			require.NoError(t, rt.Ctx.DB.Model(&original).Update("cron_pattern", "0 0 * * * *").Error)
+			admin := seedBusiGroupAdmin(t, rt, 1)
 			form := alertRuleFieldForm{Ids: []int64{original.Id}, Fields: map[string]interface{}{"cron_pattern": tc.pattern}}
 
-			w := requestBehaviorRule(t, rt, rt.alertRulePutFields, form, "/groups/1/rules/0", nil)
+			w := requestBehaviorRule(t, rt, rt.alertRulePutFields, form, "/groups/1/rules/0", admin)
 
 			require.Equal(t, tc.status, w.Code, w.Body.String())
 			var saved models.AlertRule
@@ -417,10 +418,11 @@ func TestAlertRulePutFields_ChangesDisabledStateAndSkipsMissingRules(t *testing.
 		&models.AlertRule{},
 	)
 	original := seedBehaviorRule(t, rt, "toggle", 1)
+	admin := seedBusiGroupAdmin(t, rt, 1)
 	for _, disabled := range []int{1, 0} {
 		form := alertRuleFieldForm{Ids: []int64{404, original.Id}, Fields: map[string]interface{}{"disabled": disabled}}
 
-		w := requestBehaviorRule(t, rt, rt.alertRulePutFields, form, "/groups/1/rules/0", nil)
+		w := requestBehaviorRule(t, rt, rt.alertRulePutFields, form, "/groups/1/rules/0", admin)
 
 		require.JSONEq(t, `""`, string(behaviorRuleReply(t, w)["err"]))
 		var saved models.AlertRule
@@ -435,13 +437,14 @@ func TestAlertRulePutFields_ChangesDatasourceQueries(t *testing.T) {
 		&models.AlertRule{},
 	)
 	original := seedBehaviorRule(t, rt, "datasources", 1)
+	admin := seedBusiGroupAdmin(t, rt, 1)
 	queries := []models.DatasourceQuery{{MatchType: 0, Op: "in", Values: []interface{}{float64(3)}}}
 	form := alertRuleFieldForm{
 		Ids: []int64{original.Id}, Action: "datasource_change",
 		Fields: map[string]interface{}{"datasource_queries": queries},
 	}
 
-	w := requestBehaviorRule(t, rt, rt.alertRulePutFields, form, "/groups/1/rules/0", nil)
+	w := requestBehaviorRule(t, rt, rt.alertRulePutFields, form, "/groups/1/rules/0", admin)
 
 	require.JSONEq(t, `""`, string(behaviorRuleReply(t, w)["err"]))
 	var saved models.AlertRule
@@ -599,8 +602,9 @@ func TestAlertRuleCloneToMachine_ReplacesIdentAndReportsDuplicates(t *testing.T)
 	require.NoError(t, rule.FE2DB())
 	require.NoError(t, rule.Add(rt.Ctx))
 	form := identListForm{Ids: []int64{rule.Id}, IdentList: []string{"host-a", "host-b"}}
+	admin := seedBusiGroupAdmin(t, rt, 1)
 
-	w := requestBehaviorRule(t, rt, rt.cloneToMachine, form, "/groups/1/rules/0", nil)
+	w := requestBehaviorRule(t, rt, rt.cloneToMachine, form, "/groups/1/rules/0", admin)
 
 	require.JSONEq(t, `{}`, string(behaviorRuleReply(t, w)["dat"]))
 	for _, ident := range form.IdentList {
@@ -612,7 +616,7 @@ func TestAlertRuleCloneToMachine_ReplacesIdentAndReportsDuplicates(t *testing.T)
 		require.Equal(t, "editor", clone.CreateBy)
 	}
 
-	w = requestBehaviorRule(t, rt, rt.cloneToMachine, form, "/groups/1/rules/0", nil)
+	w = requestBehaviorRule(t, rt, rt.cloneToMachine, form, "/groups/1/rules/0", admin)
 
 	var failures map[string]map[string]string
 	require.NoError(t, json.Unmarshal(behaviorRuleReply(t, w)["dat"], &failures))
@@ -628,13 +632,13 @@ func TestAlertRuleCloneToMachine_RejectsUnsupportedRules(t *testing.T) {
 		&models.AlertRule{},
 	)
 	rules := []models.AlertRule{
-		{Id: 1, Name: "database", Cate: "mysql", RuleConfig: `{}`},
-		{Id: 2, Name: "regex host", Cate: "prometheus", RuleConfig: `{"queries":[{"prom_ql":"up{ident=~\"host.*\"}"}]}`},
+		{Id: 1, GroupId: 1, Name: "database", Cate: "mysql", RuleConfig: `{}`},
+		{Id: 2, GroupId: 1, Name: "regex host", Cate: "prometheus", RuleConfig: `{"queries":[{"prom_ql":"up{ident=~\"host.*\"}"}]}`},
 	}
 	require.NoError(t, rt.Ctx.DB.Create(&rules).Error)
 
 	w := requestBehaviorRule(t, rt, rt.cloneToMachine,
-		identListForm{Ids: []int64{1, 2}, IdentList: []string{"host-a"}}, "/groups/1/rules/0", nil)
+		identListForm{Ids: []int64{1, 2}, IdentList: []string{"host-a"}}, "/groups/1/rules/0", seedBusiGroupAdmin(t, rt, 1))
 
 	var failures map[string]map[string]string
 	require.NoError(t, json.Unmarshal(behaviorRuleReply(t, w)["dat"], &failures))

@@ -563,11 +563,15 @@ func (m *AlertMute) IsWithinPeriodicMute(checkTime int64) bool {
 	return false
 }
 
-func AlertMuteDel(ctx *ctx.Context, ids []int64) error {
+func AlertMuteDel(ctx *ctx.Context, ids []int64, bgid ...int64) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	return DB(ctx).Where("id in ?", ids).Delete(new(AlertMute)).Error
+	session := DB(ctx).Where("id in ?", ids)
+	if len(bgid) > 0 {
+		session = session.Where("group_id = ?", bgid[0])
+	}
+	return session.Delete(new(AlertMute)).Error
 }
 
 // AlertMuteBatchDelete deletes time-range alert mutes that expired before the

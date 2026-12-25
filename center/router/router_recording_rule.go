@@ -167,6 +167,8 @@ func (rt *Router) recordingRulePutFields(c *gin.Context) {
 		}
 	}
 
+	rt.batchFieldsCheck(c, &models.RecordingRule{}, f.Fields)
+
 	f.Fields["update_by"] = c.MustGet("username").(string)
 	f.Fields["update_at"] = time.Now().Unix()
 
@@ -182,6 +184,8 @@ func (rt *Router) recordingRulePutFields(c *gin.Context) {
 		f.Fields["datasource_ids"] = string(bytes)
 	}
 
+	rules := make([]*models.RecordingRule, 0, len(f.Ids))
+	bgids := make([]int64, 0, len(f.Ids))
 	for i := 0; i < len(f.Ids); i++ {
 		ar, err := models.RecordingRuleGetById(rt.Ctx, f.Ids[i])
 		ginx.Dangerous(err)
@@ -190,6 +194,12 @@ func (rt *Router) recordingRulePutFields(c *gin.Context) {
 			continue
 		}
 
+		rules = append(rules, ar)
+		bgids = append(bgids, ar.GroupId)
+	}
+	rt.bgrwChecks(c, bgids)
+
+	for _, ar := range rules {
 		ginx.Dangerous(ar.UpdateFieldsMap(rt.Ctx, f.Fields))
 	}
 

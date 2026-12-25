@@ -362,11 +362,15 @@ func (s *AlertSubscribe) UpdateFull(ctx *ctx.Context, ref AlertSubscribe) error 
 	return DB(ctx).Model(s).Select("*").Updates(ref).Error
 }
 
-func AlertSubscribeDel(ctx *ctx.Context, ids []int64) error {
+func AlertSubscribeDel(ctx *ctx.Context, ids []int64, bgid ...int64) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	return DB(ctx).Where("id in ?", ids).Delete(new(AlertSubscribe)).Error
+	session := DB(ctx).Where("id in ?", ids)
+	if len(bgid) > 0 {
+		session = session.Where("group_id = ?", bgid[0])
+	}
+	return session.Delete(new(AlertSubscribe)).Error
 }
 
 func AlertSubscribeStatistics(ctx *ctx.Context) (*Statistics, error) {
