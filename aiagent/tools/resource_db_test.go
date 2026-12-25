@@ -608,6 +608,41 @@ func TestGetAlertRuleDetail_ReturnsConfigAndAnnotations(t *testing.T) {
 	require.Equal(t, "original", result.CreateBy)
 }
 
+func TestGetAlertRuleDetail_Schedule(t *testing.T) {
+	for _, tc := range []struct {
+		name, pattern, wantPattern string
+		wantFallback               bool
+	}{
+		{"invalid legacy cron", "*/5 * * * *", "*/5 * * * *", true},
+		{"valid cron with seconds", "0 */5 * * * *", "0 */5 * * * *", false},
+		{"interval override", "@every 60s", "@every 60s", false},
+		{"legacy interval", "", "@every 15s", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := newResourceTestDeps(t, &models.AlertRule{})
+			// Direct insertion covers legacy rules that would fail validation on save.
+			require.NoError(t, models.DB(deps.DBCtx).Create(&models.AlertRule{
+				Id: 7, GroupId: 1, Name: "CPU high", CronPattern: tc.pattern,
+				PromEvalInterval: 15, PromForDuration: 0,
+			}).Error)
+
+			out, err := getAlertRuleDetail(context.Background(), deps, map[string]interface{}{"id": "7"},
+				map[string]string{"user_id": "1"})
+			require.NoError(t, err)
+			var result map[string]interface{}
+			require.NoError(t, json.Unmarshal([]byte(out), &result))
+			require.Equal(t, tc.wantPattern, result["cron_pattern"])
+			require.Equal(t, float64(15), result["eval_interval"])
+			require.Equal(t, float64(0), result["for_duration"])
+			if tc.wantFallback {
+				require.Equal(t, "@every 60s", result["fallback_cron_pattern"])
+			} else {
+				require.NotContains(t, result, "fallback_cron_pattern")
+			}
+		})
+	}
+}
+
 func TestResourceWrites_RequireRolePermission(t *testing.T) {
 	cases := []struct {
 		name    string

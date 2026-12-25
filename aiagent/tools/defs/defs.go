@@ -106,7 +106,7 @@ var ListAlertRules = aiagent.AgentTool{
 
 var GetAlertRuleDetail = aiagent.AgentTool{
 	Name:        "get_alert_rule_detail",
-	Description: "获取单条告警规则的详细信息，含 rule_config（查询/触发条件/阈值）、cron_pattern、eval_interval 等。执行频率以 cron_pattern 为准，cron_pattern 为空时 eval_interval 才生效",
+	Description: "获取告警规则详情，含 rule_config 和持续时长 for_duration（秒）。若返回 fallback_cron_pattern，说明 cron_pattern 无效，请指出配置错误并按 fallback_cron_pattern 说明实际执行频率。否则以 cron_pattern 为准，未设置时使用 eval_interval（秒）。",
 	Type:        aiagent.ToolTypeBuiltin,
 	Parameters: []aiagent.ToolParameter{
 		{Name: "id", Type: "integer", Description: "告警规则ID", Required: true},
