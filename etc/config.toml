@@ -167,6 +167,11 @@ I18NHeaderKey = "X-Language"
 # directory holding the bundled collector packages (categraf tar.gz) served by
 # /api/n9e/agents/categraf/download; relative paths resolve against the workdir
 # AgentsDir = "agents/categraf"
+# Override the version shown by one-click install and used for GitHub fallback.
+# Leave unset to use the bundled version. Before restarting Center, verify and
+# replace the categraf-linux-{amd64,arm64}.tar.gz files in AgentsDir or remove
+# stale ones. Center does not check the version or checksum of local packages.
+# CategrafVersion = "v0.5.26"
 # retention days of alert history events (table: alert_his_event)
 # events older than this are deleted in batches daily at 02:00
 # <= 0 means keep forever (default)

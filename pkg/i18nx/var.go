@@ -2,6 +2,7 @@ package i18nx
 
 var I18N = `{
   "zh_CN": {
+    "Invalid Center.CategrafVersion, expected a release tag such as v0.5.26": "Center.CategrafVersion 配置无效，请填写 v0.5.26 这样的版本号",
     "The Discord webhook URL looks like https://discord.com/api/webhooks/<id>/<token>": "Discord Webhook 地址形如 https://discord.com/api/webhooks/<id>/<token>",
     "The webhook was deleted in Discord, create a new one": "Webhook 已在 Discord 中被删除，请重新创建",
     "The webhook URL is incomplete or the webhook token was reset": "Webhook 地址不完整或已重置",
@@ -330,6 +331,7 @@ var I18N = `{
     "---------zh_CN--------": "---------zh_CN--------"
   },
   "zh_HK": {
+    "Invalid Center.CategrafVersion, expected a release tag such as v0.5.26": "Center.CategrafVersion 設定無效，請填寫 v0.5.26 這樣的版本號",
     "The Discord webhook URL looks like https://discord.com/api/webhooks/<id>/<token>": "Discord Webhook 地址形如 https://discord.com/api/webhooks/<id>/<token>",
     "The webhook was deleted in Discord, create a new one": "Webhook 已在 Discord 中被刪除，請重新建立",
     "The webhook URL is incomplete or the webhook token was reset": "Webhook 地址不完整或已重設",
@@ -660,6 +662,7 @@ var I18N = `{
     "---------zh_HK--------": "---------zh_HK--------"
   },
   "ja_JP": {
+    "Invalid Center.CategrafVersion, expected a release tag such as v0.5.26": "Center.CategrafVersion が無効です。v0.5.26 のようなリリースタグを指定してください",
     "The Discord webhook URL looks like https://discord.com/api/webhooks/<id>/<token>": "Discord の Webhook URL は https://discord.com/api/webhooks/<id>/<token> の形式です",
     "The webhook was deleted in Discord, create a new one": "Webhook は Discord で削除されています。新しく作成してください",
     "The webhook URL is incomplete or the webhook token was reset": "Webhook URL が不完全か、トークンがリセットされています",
@@ -987,6 +990,7 @@ var I18N = `{
     "---------ja_JP--------": "---------ja_JP--------"
   },
   "ru_RU": {
+    "Invalid Center.CategrafVersion, expected a release tag such as v0.5.26": "Недопустимое значение Center.CategrafVersion. Укажите тег релиза, например v0.5.26",
     "The Discord webhook URL looks like https://discord.com/api/webhooks/<id>/<token>": "Адрес Discord Webhook имеет вид https://discord.com/api/webhooks/<id>/<token>",
     "The webhook was deleted in Discord, create a new one": "Webhook удалён в Discord, создайте новый",
     "The webhook URL is incomplete or the webhook token was reset": "Адрес Webhook неполный или токен был сброшен",
