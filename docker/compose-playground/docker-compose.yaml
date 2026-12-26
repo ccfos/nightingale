@@ -1,0 +1,39 @@
+services:
+  nightingale:
+    image: flashcatcloud/nightingale:9.4.0
+    command: ["/app/n9e"]
+    ports:
+      - "127.0.0.1:${N9E_PORT:-17000}:17000"
+    volumes:
+      - ./config.toml:/app/etc/config.toml:ro
+      - data:/app/data
+
+  victorialogs:
+    image: victoriametrics/victoria-logs:v1.36.0
+    command: ["-storageDataPath=/data", "-retentionPeriod=1d"]
+    volumes:
+      - logs:/data
+
+  mock:
+    image: python:3.13-alpine
+    command: ["python", "-Bu", "/playground/simulator.py"]
+    volumes:
+      - ./:/playground:ro
+    ports:
+      - "127.0.0.1:${INBOX_PORT:-17001}:8080"
+    depends_on:
+      - nightingale
+      - victorialogs
+
+  init:
+    image: python:3.13-alpine
+    command: ["python", "-Bu", "/playground/init.py"]
+    depends_on:
+      - mock
+    volumes:
+      - ./:/playground:ro
+      - data:/state
+
+volumes:
+  data:
+  logs:

@@ -49,7 +49,9 @@ For multiple sites, manage rules centrally and run `n9e-edge` next to each Prome
 
 Want to explore a running instance before installing anything? Open the **[public live demo](https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=quickstart-en)** — pre-loaded with live hosts, firing alerts, PromQL and log queries, and the built-in AI assistant (no sign-in required).
 
-With Git and Docker Compose installed, start the included evaluation stack:
+Prefer to edit and test rules locally? Start the [Docker Compose playground](docker/compose-playground/README.md) with four dashboards, sample metrics and logs, firing alerts, and a local Slack-compatible inbox.
+
+For a clean stack with Git and Docker Compose, run:
 
 ```bash
 git clone https://github.com/ccfos/nightingale.git
