@@ -6,6 +6,7 @@ import time
 from collections import deque
 from datetime import datetime, timezone
 from html import escape
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Lock, Thread
 from urllib.request import Request, urlopen
@@ -50,6 +51,27 @@ def samples(now, firing):
     return metrics, logs
 
 
+def heartbeats(batch, firing):
+    values = {(p["tags"]["ident"], p["metric"]): p["value"] for p in batch}
+    for key, (_, _, host, _, panels) in SCENARIOS.items():
+        if key in ("cpu", "container"):
+            cpu = values[host, panels[0][1]]
+            memory = values[host, panels[1][1]]
+        else:
+            # The MySQL and HTTP dashboards have no resource metrics.
+            cpu, memory = (65, 70) if key in firing else (25, 40)
+        yield {
+            "hostname": host,
+            "os": "linux",
+            "unixtime": time.time_ns() // 1_000_000,
+            "cpu_num": 4,
+            "cpu_util": cpu,
+            "mem_util": memory,
+            "agent_version": "playground",
+            "global_labels": {"scenario": key},
+        }
+
+
 def post(url, data, content_type="application/json"):
     req = Request(url, data, {"Content-Type": content_type})
     with urlopen(req, timeout=5) as response:
@@ -70,18 +92,13 @@ def publish():
             lines = "".join(json.dumps(row) + "\n" for row in logs)
             post(INSERT, lines.encode(), "application/stream+json")
             if now >= heartbeat_at:
-                for log in logs:
-                    host = {
-                        "hostname": log["host"],
-                        "os": "linux",
-                        "unixtime": now,
-                        "agent_version": "playground",
-                        "global_labels": {"scenario": log["service"]},
-                    }
+                for host in heartbeats(batch, active):
                     post(N9E + "/v1/n9e/heartbeat", json.dumps(host).encode())
                 heartbeat_at = now + 15
             ready.set()
-        except (OSError, ValueError) as error:
+        except (OSError, HTTPException, ValueError) as error:
+            ready.clear()
+            heartbeat_at = 0
             print(f"Retrying telemetry delivery: {error}")
         time.sleep(5)
 
@@ -137,7 +154,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/ready":
-            return self.reply(200 if ready.is_set() else 503, "ready" if ready.is_set() else "waiting")
+            if ready.is_set():
+                return self.reply(200, "ready")
+            return self.reply(503, "waiting")
         if self.path == "/":
             return self.reply(200, inbox(), "text/html")
         self.send_error(404)

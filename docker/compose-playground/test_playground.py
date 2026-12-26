@@ -4,8 +4,11 @@ import io
 import json
 import tempfile
 import unittest
+from http.client import IncompleteRead
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import init
 import simulator
@@ -32,6 +35,48 @@ class PlaygroundTest(unittest.TestCase):
                     log = next(row for row in logs if row["host"] == host)
                     self.assertEqual(log["level"] == "error", key in active)
 
+    def test_heartbeat_uses_milliseconds_and_matching_usage(self):
+        for active in (set(), set(SCENARIOS)):
+            points, _ = simulator.samples(1700000000, active)
+            values = {p["metric"]: p["value"] for p in points}
+            with patch.object(simulator.time, "time_ns", return_value=1700000000123456789):
+                hosts = {h["global_labels"]["scenario"]: h for h in simulator.heartbeats(points, active)}
+            self.assertEqual(set(hosts), set(SCENARIOS))
+            for key, host in hosts.items():
+                self.assertEqual(host["hostname"], SCENARIOS[key][2])
+                self.assertEqual(host["unixtime"], 1700000000123)
+                self.assertGreater(host["cpu_num"], 0)
+                self.assertGreater(host["cpu_util"], 0)
+                self.assertGreater(host["mem_util"], 0)
+            self.assertEqual(hosts["cpu"]["cpu_util"], values["cpu_usage_active"])
+            self.assertEqual(hosts["cpu"]["mem_util"], values["mem_used_percent"])
+            self.assertEqual(
+                hosts["container"]["cpu_util"], values["docker_container_cpu_usage_percent"]
+            )
+            self.assertEqual(
+                hosts["container"]["mem_util"], values["docker_container_mem_usage_percent"]
+            )
+
+    def test_truncated_response_clears_readiness_and_retries(self):
+        ready = Event()
+        ready.set()
+        states = []
+
+        def post(*args):
+            if not states:
+                raise IncompleteRead(b'{"succ":')
+            return b'{"succ":16}'
+
+        def after_attempt(seconds):
+            states.append(ready.is_set())
+            if len(states) == 2:
+                raise StopIteration
+
+        with patch.object(simulator, "ready", ready), patch.object(simulator, "post", post):
+            with patch.object(simulator.time, "sleep", after_attempt), self.assertRaises(StopIteration):
+                simulator.publish()
+            self.assertEqual(states, [False, True])
+
     def test_interrupted_setup_preserves_existing_objects(self):
         groups = []
         routes = {
@@ -57,7 +102,9 @@ class PlaygroundTest(unittest.TestCase):
                 routes[path].append(dict(data[0], id=44))
                 return routes[path]
             elif path.endswith("/boards"):
-                routes[path].append(data)
+                board_id = len(writes)
+                routes[path].append({"name": data["name"], "id": board_id, "configs": ""})
+                routes[f"/board/{board_id}"] = data
             elif path.endswith("/alert-rules"):
                 if path == "/busi-group/10/alert-rules" and writes.count(path) == 1:
                     return {data[0]["name"]: "temporary failure"}
@@ -69,13 +116,14 @@ class PlaygroundTest(unittest.TestCase):
         with patch.object(init, "api", api):
             with self.assertRaisesRegex(RuntimeError, "temporary failure"):
                 init.provision()
-            routes["/busi-group/10/boards"][0]["configs"] = "edited"
+            board_id = routes["/busi-group/10/boards"][0]["id"]
+            routes[f"/board/{board_id}"]["configs"] = "edited"
             init.provision()
             writes.clear()
             init.provision()
         self.assertEqual(writes, [])
         self.assertEqual(len(groups), 3)
-        self.assertEqual(routes["/busi-group/10/boards"][0]["configs"], "edited")
+        self.assertEqual(routes[f"/board/{board_id}"]["configs"], "edited")
         rules = [rule for k, items in routes.items() if k.endswith("/alert-rules") for rule in items]
         self.assertEqual(len(rules), 4)
         for rule in rules:
@@ -85,6 +133,42 @@ class PlaygroundTest(unittest.TestCase):
         self.assertEqual(slack["channel_id"], 23)
         self.assertEqual(slack["template_id"], 22)
         self.assertEqual(slack["params"]["webhook_url"], "http://mock:8080/services/playground")
+
+    def test_interrupted_dashboard_reuses_board_and_repairs_missing_payload(self):
+        _, title, _, _, panels = SCENARIOS["cpu"]
+        board = {"id": 42, "name": title, "configs": ""}
+        replies = [[board], board, {}]
+        with patch.object(init, "urlopen") as http:
+            http.side_effect = [io.BytesIO(json.dumps({"dat": data}).encode()) for data in replies]
+            init.ensure_dashboard("/busi-group/10", title, panels, 7)
+        requests = [call.args[0] for call in http.call_args_list]
+        self.assertEqual([r.get_method() for r in requests], ["GET", "GET", "PUT"])
+        self.assertEqual(requests[1].selector, "/api/n9e/board/42")
+        self.assertEqual(requests[2].selector, "/api/n9e/board/42/configs")
+        self.assertEqual(
+            json.loads(requests[2].data), {"configs": init.dashboard(title, panels, 7)["configs"]}
+        )
+
+    def test_setup_logs_in_again_after_unauthorized(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(init, "token", None):
+            marker = Path(tmp) / "done"
+            with patch.object(init, "MARKER", marker), patch.object(init, "urlopen") as http:
+                http.side_effect = [
+                    io.BytesIO(),
+                    io.BytesIO(b'{"dat":{"access_token":"first"}}'),
+                    HTTPError("/datasource/brief", 401, "unauthorized", {}, None),
+                    io.BytesIO(),
+                    io.BytesIO(b'{"dat":{"access_token":"second"}}'),
+                    io.BytesIO(b'{"dat":[]}'),
+                ]
+
+                def provision():
+                    init.api("/datasource/brief")
+
+                with patch.object(init, "provision", provision), patch.object(init.time, "sleep"):
+                    init.main()
+                self.assertTrue(marker.exists())
+                self.assertEqual(http.call_args.args[0].get_header("Authorization"), "Bearer second")
 
     def test_completed_setup_does_not_log_in_again(self):
         with tempfile.TemporaryDirectory() as tmp:

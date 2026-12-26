@@ -2,7 +2,9 @@
 
 import json
 import time
+from http.client import HTTPException
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from scenarios import SCENARIOS
@@ -12,12 +14,12 @@ LOGS = "http://victorialogs:9428"
 token = None
 
 
-def api(path, body=None):
+def api(path, body=None, *, method=None):
     headers = {"Content-Type": "application/json", "X-Language": "en_US"}
     if token:
         headers["Authorization"] = "Bearer " + token
     data = None if body is None else json.dumps(body).encode()
-    request = Request("http://nightingale:17000/api/n9e" + path, data, headers)
+    request = Request("http://nightingale:17000/api/n9e" + path, data, headers, method=method)
     with urlopen(request, timeout=10) as response:
         result = json.load(response)
     # Datasource management uses a different response envelope.
@@ -53,6 +55,18 @@ def dashboard(title, panels, source):
         "tags": "playground",
         "configs": json.dumps({"version": "3.0.0", "panels": charts, "var": []}),
     }
+
+
+def ensure_dashboard(base, title, panels, source):
+    existing = find(api(base + "/boards"), "name", title)
+    if not existing:
+        api(base + "/boards", dashboard(title, panels, source))
+        return
+    # Creation writes the board and its payload separately. Only the detail API returns configs.
+    path = f"/board/{existing['id']}"
+    if not api(path)["configs"]:
+        configs = dashboard(title, panels, source)["configs"]
+        api(path + "/configs", {"configs": configs}, method="PUT")
 
 
 def notification_rule(team):
@@ -124,8 +138,7 @@ def provision():
                 },
             )
         base = f"/busi-group/{groups[group]}"
-        if not find(api(base + "/boards"), "name", title):
-            api(base + "/boards", dashboard(title, panels, metrics["id"]))
+        ensure_dashboard(base, title, panels, metrics["id"])
         name = "Playground - " + title
         if not find(api(base + "/alert-rules"), "name", name):
             query = {"prom_ql": f'{panels[0][1]}{{scenario="{key}"}} > {limit}', "severity": 2}
@@ -168,7 +181,9 @@ def main():
             MARKER.touch()
             print("Playground ready. Allow time for rule evaluation and delivery.")
             break
-        except (OSError, RuntimeError) as error:
+        except (OSError, HTTPException, json.JSONDecodeError, RuntimeError) as error:
+            if isinstance(error, HTTPError) and error.code == 401:
+                token = None
             if attempt == 59:
                 raise
             print(f"Waiting for playground services ({error})")
