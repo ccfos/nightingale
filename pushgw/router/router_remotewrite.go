@@ -2,19 +2,17 @@ package router
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"net/http"
 	"sync"
-	"sync/atomic"
 
 	"github.com/ccfos/nightingale/v6/pkg/ginx"
+	"github.com/ccfos/nightingale/v6/pushgw/pconf"
 	"github.com/ccfos/nightingale/v6/pushgw/pstat"
 	"github.com/gin-gonic/gin"
 	"github.com/gogo/protobuf/proto"
 	"github.com/golang/snappy"
 	"github.com/prometheus/prometheus/prompb"
-	"github.com/toolkits/pkg/logger"
 )
 
 func extractMetricFromTimeSeries(s *prompb.TimeSeries) string {
@@ -130,64 +128,67 @@ func duplicateLabelKey(series *prompb.TimeSeries) bool {
 	return false
 }
 
+func (rt *Router) readRemoteWrite(body io.Reader) ([]prompb.TimeSeries, error) {
+	if rt.Pushgw.WriterOpt.Engine == pconf.EngineBlock {
+		return decodeSeries(body)
+	}
+
+	req, err := DecodeWriteRequest(body)
+	if err != nil {
+		return nil, err
+	}
+	return req.Timeseries, nil
+}
+
 func (rt *Router) remoteWrite(c *gin.Context) {
-	curLen := rt.Writers.AllQueueLen.Load().(int64)
-	if curLen > rt.Pushgw.WriterOpt.AllQueueMaxSize {
-		err := fmt.Errorf("write queue full, metric count over limit: %d", curLen)
-		logger.Warning(err)
-		pstat.CounterPushQueueOverLimitTotal.Inc()
+	if err := rt.Writers.OverLimit(); err != nil {
 		c.String(rt.Pushgw.WriterOpt.OverLimitStatusCode, err.Error())
 		return
 	}
 
-	req, err := DecodeWriteRequest(c.Request.Body)
+	series, err := rt.readRemoteWrite(c.Request.Body)
 	if err != nil {
 		c.String(http.StatusBadRequest, err.Error())
 		return
 	}
 
-	count := len(req.Timeseries)
+	count := len(series)
 
 	if count == 0 {
 		c.String(200, "")
 		return
 	}
 
-	queueid := fmt.Sprint(atomic.AddUint64(&globalCounter, 1) % uint64(rt.Pushgw.WriterOpt.QueueNumber))
-
 	var (
 		ignoreIdent = ginx.QueryBool(c, "ignore_ident", false)
 		ignoreHost  = ginx.QueryBool(c, "ignore_host", true) // 默认值改成 true，要不然答疑成本太高。发版的时候通知 telegraf 用户，让他们设置 ignore_host=false
 		ids         = make(map[string]struct{})
+		batch       = rt.newIngestBatch(c, count)
 	)
 
 	for i := 0; i < count; i++ {
-		if duplicateLabelKey(&req.Timeseries[i]) {
+		if duplicateLabelKey(&series[i]) {
 			continue
 		}
 
-		ident, insertTarget := extractIdentFromTimeSeries(&req.Timeseries[i], ignoreIdent, ignoreHost, rt.Pushgw.IdentMetrics)
+		ident, insertTarget := extractIdentFromTimeSeries(&series[i], ignoreIdent, ignoreHost, rt.Pushgw.IdentMetrics)
 		if len(ident) > 0 {
 			// enrich host labels
-			target, has := rt.TargetCache.Get(ident)
-			if has {
-				rt.AppendLabels(&req.Timeseries[i], target, rt.BusiGroupCache)
-			}
-
-			pstat.CounterSampleReceivedByIdent.Inc(ident)
+			batch.enrich(&series[i], ident)
 		}
 
 		if rt.Pushgw.GetHeartbeatFromMetric && insertTarget {
 			// has ident tag or agent_hostname tag
 			// register host in table target
-			ids[ident] = struct{}{}
+			registerIdent(ids, ident)
 		}
 
-		err = rt.ForwardToQueue(c.ClientIP(), queueid, &req.Timeseries[i])
-		if err != nil {
-			c.String(rt.Pushgw.WriterOpt.OverLimitStatusCode, err.Error())
-			return
-		}
+		batch.add(&series[i])
+	}
+
+	if err := batch.push(); err != nil {
+		c.String(rt.Pushgw.WriterOpt.OverLimitStatusCode, err.Error())
+		return
 	}
 
 	pstat.CounterSampleTotal.WithLabelValues("prometheus").Add(float64(count))

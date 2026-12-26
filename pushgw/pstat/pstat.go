@@ -95,6 +95,37 @@ var (
 		Help:      "Number of push queue over limit.",
 	})
 
+	// The metrics below are only used by the block engine.
+
+	GaugeQueueBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Namespace: namespace,
+		Subsystem: subsystem,
+		Name:      "queue_bytes",
+		Help:      "Compressed bytes that are queued for or being sent to a backend.",
+	}, []string{"url"})
+
+	GaugeSenderInflight = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Namespace: namespace,
+		Subsystem: subsystem,
+		Name:      "sender_inflight",
+		Help:      "Number of senders of a backend that are busy, including those waiting for a retry.",
+	}, []string{"url"})
+
+	BlockSamples = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Namespace: namespace,
+		Subsystem: subsystem,
+		Name:      "block_samples",
+		Help:      "Number of series per block.",
+		Buckets:   []float64{100, 500, 1000, 2500, 5000, 10000, 20000},
+	})
+
+	CounterDroppedBlocks = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: namespace,
+		Subsystem: subsystem,
+		Name:      "dropped_blocks_total",
+		Help:      "Number of blocks that were given up, by reason: queue_full, rejected, retry_exhausted.",
+	}, []string{"url", "reason"})
+
 	RedisOperationLatency = prometheus.NewHistogramVec(
 		prometheus.HistogramOpts{
 			Namespace: namespace,
@@ -172,6 +203,10 @@ func init() {
 		CounterPushQueueErrorTotal,
 		GaugeSampleQueueSize,
 		CounterPushQueueOverLimitTotal,
+		GaugeQueueBytes,
+		GaugeSenderInflight,
+		BlockSamples,
+		CounterDroppedBlocks,
 		RedisOperationLatency,
 		GaugeProxyRemoteWriteInflight,
 		CounterProxyRemoteWriteOverLimitTotal,

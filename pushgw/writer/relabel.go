@@ -102,12 +102,45 @@ func (l *LabelBuilder) labels() []prompb.Label {
 	return ls
 }
 
-func relabel(lset []prompb.Label, cfg *pconf.RelabelConfig) []prompb.Label {
+// maxLabelsToScan bounds the quadratic scan of hasDuplicateName, which is only cheaper than
+// building a map for few labels.
+const maxLabelsToScan = 64
+
+// hasDuplicateName reports whether two labels share a name.
+func hasDuplicateName(ls []prompb.Label) bool {
+	for i := range ls {
+		for j := i + 1; j < len(ls); j++ {
+			if ls[i].Name == ls[j].Name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// keepLabels returns the labels of a series that passed a filter action. They are returned
+// as is, without building a map and sorting, unless duplicate names have to be merged or
+// there are too many labels to look for them.
+func keepLabels(lset []prompb.Label) []prompb.Label {
+	if len(lset) > maxLabelsToScan || hasDuplicateName(lset) {
+		return newBuilder(lset).labels()
+	}
+	return lset
+}
+
+func sourceValue(lset []prompb.Label, cfg *pconf.RelabelConfig) string {
+	if len(cfg.SourceLabels) == 1 {
+		return getValue(lset, cfg.SourceLabels[0])
+	}
+
 	values := make([]string, 0, len(cfg.SourceLabels))
 	for _, ln := range cfg.SourceLabels {
 		values = append(values, getValue(lset, ln))
 	}
+	return strings.Join(values, cfg.Separator)
+}
 
+func relabel(lset []prompb.Label, cfg *pconf.RelabelConfig) []prompb.Label {
 	regx := cfg.RegexCompiled
 	if regx == nil {
 		regx = compileRegex(cfg.Regex)
@@ -117,18 +150,30 @@ func relabel(lset []prompb.Label, cfg *pconf.RelabelConfig) []prompb.Label {
 		return lset
 	}
 
-	val := strings.Join(values, cfg.Separator)
-	lb := newBuilder(lset)
+	val := sourceValue(lset, cfg)
 
+	// These actions only decide whether the series is kept.
 	switch cfg.Action {
 	case Drop:
 		if regx.MatchString(val) {
 			return nil
 		}
+		return keepLabels(lset)
 	case Keep:
 		if !regx.MatchString(val) {
 			return nil
 		}
+		return keepLabels(lset)
+	case DropIfEqual:
+		if sourceLabelsEqual(cfg, lset) {
+			return nil
+		}
+		return keepLabels(lset)
+	}
+
+	lb := newBuilder(lset)
+
+	switch cfg.Action {
 	case Replace:
 		return handleReplace(lb, regx, cfg, val, lset)
 	case Lowercase:
@@ -157,8 +202,6 @@ func relabel(lset []prompb.Label, cfg *pconf.RelabelConfig) []prompb.Label {
 				lb.del(l.Name)
 			}
 		}
-	case DropIfEqual:
-		return handleDropIfEqual(lb, cfg, lset)
 	default:
 		logger.Errorf("relabel: unknown relabel action type %q", cfg.Action)
 	}
@@ -212,22 +255,17 @@ func handleReplace(lb *LabelBuilder, regx *regexp.Regexp, cfg *pconf.RelabelConf
 	return lb.labels()
 }
 
-func handleDropIfEqual(lb *LabelBuilder, cfg *pconf.RelabelConfig, lset []prompb.Label) []prompb.Label {
+func sourceLabelsEqual(cfg *pconf.RelabelConfig, lset []prompb.Label) bool {
 	if len(cfg.SourceLabels) < 2 {
-		return lb.labels()
+		return false
 	}
 	firstVal := getValue(lset, cfg.SourceLabels[0])
-	equal := true
 	for _, label := range cfg.SourceLabels[1:] {
 		if getValue(lset, label) != firstVal {
-			equal = false
-			break
+			return false
 		}
 	}
-	if equal {
-		return nil
-	}
-	return lb.labels()
+	return true
 }
 
 func compileRegex(expr string) *regexp.Regexp {

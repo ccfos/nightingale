@@ -14,61 +14,8 @@ func (rt *Router) AppendLabels(pt *prompb.TimeSeries, target *models.Target, bgC
 		return
 	}
 
-	labelKeys := make(map[string]int)
-	for j := 0; j < len(pt.Labels); j++ {
-		labelKeys[pt.Labels[j].Name] = j
-	}
-
-	for key, value := range target.TagsMap {
-		if index, has := labelKeys[key]; has {
-			// e.g. busigroup=cloud
-			if _, has := labelKeys[rt.Pushgw.BusiGroupLabelKey]; has {
-				// busigroup key already exists, skip
-				continue
-			}
-
-			// overwrite labels
-			if rt.Pushgw.LabelRewrite {
-				pt.Labels[index].Value = value
-			}
-			continue
-		}
-
-		pt.Labels = append(pt.Labels, prompb.Label{
-			Name:  key,
-			Value: value,
-		})
-	}
-
-	// e.g. busigroup=cloud
-	if _, has := labelKeys[rt.Pushgw.BusiGroupLabelKey]; has {
-		return
-	}
-
-	// append busigroup tags
-	if target.GroupId > 0 && len(rt.Pushgw.BusiGroupLabelKey) > 0 {
-		bg := bgCache.GetByBusiGroupId(target.GroupId)
-		if bg == nil {
-			return
-		}
-
-		if bg.LabelEnable == 0 {
-			return
-		}
-
-		if index, has := labelKeys[rt.Pushgw.BusiGroupLabelKey]; has {
-			// overwrite labels
-			if rt.Pushgw.LabelRewrite {
-				pt.Labels[index].Value = bg.LabelValue
-			}
-			return
-		}
-
-		pt.Labels = append(pt.Labels, prompb.Label{
-			Name:  rt.Pushgw.BusiGroupLabelKey,
-			Value: bg.LabelValue,
-		})
-	}
+	tl := rt.buildTargetLabels(target, bgCache)
+	rt.applyTargetLabels(pt, &tl)
 }
 
 // func getTs(pt *prompb.TimeSeries) int64 {
@@ -89,20 +36,8 @@ func (rt *Router) debugSample(remoteAddr string, v *prompb.TimeSeries) {
 		return
 	}
 
-	labelMap := make(map[string]string)
-	for i := 0; i < len(v.Labels); i++ {
-		labelMap[v.Labels[i].Name] = v.Labels[i].Value
-	}
-
-	for k, v := range filter {
-		labelValue, exists := labelMap[k]
-		if !exists {
-			return
-		}
-
-		if labelValue != v {
-			return
-		}
+	if !matchSample(filter, v.Labels) {
+		return
 	}
 
 	logger.Debugf("--> debug sample from: %s, sample: %s", remoteAddr, v.String())
@@ -122,18 +57,8 @@ func (rt *Router) DropSample(v *prompb.TimeSeries) bool {
 	}
 
 	// 慢速路径：处理复杂的多条件过滤器
-	if len(rt.dropComplex) == 0 {
-		return false
-	}
-
-	// 只有复杂过滤器存在时才创建 labelMap
-	labelMap := make(map[string]string, len(v.Labels))
-	for i := 0; i < len(v.Labels); i++ {
-		labelMap[v.Labels[i].Name] = v.Labels[i].Value
-	}
-
 	for _, filter := range rt.dropComplex {
-		if matchSample(filter, labelMap) {
+		if matchSample(filter, v.Labels) {
 			return true
 		}
 	}
@@ -141,14 +66,10 @@ func (rt *Router) DropSample(v *prompb.TimeSeries) bool {
 	return false
 }
 
-func matchSample(filterMap, sampleMap map[string]string) bool {
-	for k, v := range filterMap {
-		labelValue, exists := sampleMap[k]
-		if !exists {
-			return false
-		}
-
-		if labelValue != v {
+func matchSample(filter map[string]string, labels []prompb.Label) bool {
+	for name, value := range filter {
+		index := labelIndex(labels, name)
+		if index < 0 || labels[index].Value != value {
 			return false
 		}
 	}
