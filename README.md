@@ -45,6 +45,11 @@ For multiple sites, manage rules centrally and run `n9e-edge` next to each Prome
 - **Bring scattered alerting into one place.** Evaluate rules against metrics, logs, and SQL data sources while keeping your existing collectors, storage, and Grafana dashboards.
 - **Understand what happened to an alert.** Inspect rule evaluation records, historical events, and notification results to trace a query through to delivery.
 
+Try these two experiments with Docker Compose. Each includes the configuration and logs from two runs. All notifications stay on the local test network.
+
+- [Manage Prometheus alerts with team-level permissions](https://n9e.io/docs/migration/from-zabbix?utm_source=github.com&utm_medium=referral&utm_campaign=prometheus_labs&utm_content=readme_en_teams#lab). Two teams import the same rule. Each can update its own copy. Both attempts to disable the other team’s rule return HTTP 403.
+- [Manage one alert rule across multiple Kubernetes clusters](https://n9e.io/blog/prometheus-alert-rules-multiple-clusters?utm_source=github.com&utm_medium=referral&utm_campaign=prometheus_labs&utm_content=readme_en_clusters#results). Two Prometheus servers scrape simulated Kubernetes metrics. Change one threshold, verify which clusters fire, then roll it back. Each data source is evaluated independently.
+
 ## Quick start
 
 Want to explore a running instance before installing anything? Open the **[public live demo](https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=quickstart-en)** — pre-loaded with live hosts, firing alerts, PromQL and log queries, and the built-in AI assistant (no sign-in required).
