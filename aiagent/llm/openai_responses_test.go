@@ -3,11 +3,13 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestResponsesToolRoundTrip(t *testing.T) {
@@ -81,6 +83,9 @@ func TestResponsesStream(t *testing.T) {
 		{`{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"text":"hi"}]}]}}`, false, "stop"},
 		{`{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"function_call","arguments":"{"}]}}`, false, "length"},
 		{`{"type":"response.failed","response":{"status":"failed","error":{"message":"failed"}}}`, true, ""},
+		{`{"type":"response.failed","response":{"status":"completed","output":[{"type":"function_call","call_id":"c","name":"tool","arguments":"{}"}]}}`, true, ""},
+		{`{"type":"response.completed","response":{"status":"completed","output":[{"type":"function_call","status":"incomplete","call_id":"c","name":"tool","arguments":"{}"}]}}`, true, ""},
+		{`{"type":`, true, ""},
 		{`{"type":"error","message":"bad request"}`, true, ""},
 		{`{"type":"response.output_item.done","item":{"type":"function_call","arguments":"{}"}}`, true, ""},
 		{`{"type":"response.completed","response":{"status":"completed","output":[{"type":"function_call","name":"lookup","call_id":"c","arguments":"{"}]}}`, true, ""},
@@ -105,5 +110,102 @@ func TestResponsesOptIn(t *testing.T) {
 		if isResponsesURL(u) {
 			t.Error(u)
 		}
+	}
+}
+
+func TestResponsesStreamCancellation(t *testing.T) {
+	for _, timeout := range []bool{false, true} {
+		t.Run(fmt.Sprintf("timeout=%t", timeout), func(t *testing.T) {
+			disconnected := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(disconnected)
+				fmt.Fprint(w, `data: {"type":"response.function_call_arguments.delta","delta":"{"}`+"\n\n")
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+			}))
+			defer srv.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			client, err := NewOpenAI(&Config{BaseURL: srv.URL + "/responses"}, srv.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			stream, err := client.GenerateStream(ctx, &GenerateRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := context.DeadlineExceeded
+			if !timeout {
+				cancel()
+				want = context.Canceled
+			}
+			var got error
+			for c := range stream {
+				if len(c.ToolCalls) > 0 || c.Done {
+					t.Errorf("unexpected chunk %+v", c)
+				}
+				got = c.Error
+			}
+			if !errors.Is(got, want) {
+				t.Fatalf("got %v want %v", got, want)
+			}
+			select {
+			case <-disconnected:
+			case <-time.After(time.Second):
+				t.Fatal("gateway still connected")
+			}
+		})
+	}
+}
+
+func TestResponsesMissingFinalCall(t *testing.T) {
+	err := readResponses(strings.NewReader(`data: {"type":"response.function_call_arguments.delta","delta":"{"}
+
+data: {"type":"response.completed","response":{"status":"completed","output":[]}}
+
+`), func(c StreamChunk) bool { t.Fatalf("unexpected chunk: %+v", c); return false })
+	if err == nil {
+		t.Fatal("accepted missing function call")
+	}
+}
+
+func TestOpenAILegacyStreamEndpoints(t *testing.T) {
+	for _, path := range []string{"/v1", "/v1/chat/completions"} {
+		t.Run(path, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+					return
+				}
+				if r.URL.Path != "/v1/chat/completions" || body["messages"] == nil || body["stream"] != true || body["input"] != nil || body["store"] != nil {
+					t.Errorf("legacy stream %s: %v", r.URL, body)
+				}
+				fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`)
+			}))
+			defer srv.Close()
+			client, err := NewOpenAI(&Config{BaseURL: srv.URL + path}, srv.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			stream, err := client.GenerateStream(context.Background(), &GenerateRequest{Messages: []Message{{Role: RoleUser, Content: "Hi"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var text string
+			for c := range stream {
+				if c.Error != nil {
+					t.Fatal(c.Error)
+				}
+				text += c.Content
+			}
+			if text != "ok" {
+				t.Fatalf("text: %q", text)
+			}
+		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -45,9 +46,13 @@ func (o *OpenAI) responsesRequest(ctx context.Context, req *GenerateRequest, str
 	}
 	body["include"] = include
 	if effort, ok := body["reasoning_effort"]; ok {
-		if _, exists := body["reasoning"]; !exists {
-			body["reasoning"] = map[string]any{"effort": effort}
+		reasoning, ok := body["reasoning"].(map[string]any)
+		if !ok && body["reasoning"] != nil {
+			return nil, fmt.Errorf("responses: reasoning must be an object")
 		}
+		merged := map[string]any{"effort": effort}
+		maps.Copy(merged, reasoning)
+		body["reasoning"] = merged
 		delete(body, "reasoning_effort")
 	}
 	for _, key := range []string{"max_completion_tokens", "max_tokens"} {
@@ -147,11 +152,11 @@ func (r responsesResult) result() (*GenerateResponse, error) {
 	var pending []json.RawMessage
 	for _, raw := range r.Output {
 		var item struct {
-			Type, Name, Arguments string
-			CallID                string `json:"call_id"`
-			Encrypted             string `json:"encrypted_content"`
-			Content               []struct{ Text, Refusal string }
-			Summary               []struct{ Text string }
+			Type, Name, Arguments, Status string
+			CallID                        string `json:"call_id"`
+			Encrypted                     string `json:"encrypted_content"`
+			Content                       []struct{ Text, Refusal string }
+			Summary                       []struct{ Text string }
 		}
 		if err := json.Unmarshal(raw, &item); err != nil {
 			return nil, err
@@ -173,7 +178,7 @@ func (r responsesResult) result() (*GenerateResponse, error) {
 				continue
 			}
 			var args map[string]any
-			if item.CallID == "" || item.Name == "" || json.Unmarshal([]byte(item.Arguments), &args) != nil || args == nil {
+			if (item.Status != "" && item.Status != "completed") || item.CallID == "" || item.Name == "" || json.Unmarshal([]byte(item.Arguments), &args) != nil || args == nil {
 				return nil, fmt.Errorf("responses: invalid function call %q", item.Name)
 			}
 			out.ToolCalls = append(out.ToolCalls, ToolCall{ID: item.CallID, Name: item.Name, Arguments: item.Arguments, ResponsesReasoning: pending})
@@ -218,6 +223,11 @@ func (o *OpenAI) streamResponses(ctx context.Context, req *GenerateRequest) (<-c
 			case ch <- c:
 				return true
 			case <-ctx.Done():
+				// Signal cancellation to active readers without blocking abandoned streams.
+				select {
+				case ch <- StreamChunk{Error: ctx.Err()}:
+				default:
+				}
 				return false
 			}
 		}
@@ -231,7 +241,7 @@ func (o *OpenAI) streamResponses(ctx context.Context, req *GenerateRequest) (<-c
 func readResponses(reader io.Reader, send func(StreamChunk) bool) error {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64*1024), 32<<20)
-	var sentText, sentReasoning bool
+	var sentText, sentReasoning, sawArguments bool
 	for scanner.Scan() {
 		line, ok := strings.CutPrefix(scanner.Text(), "data:")
 		if !ok {
@@ -265,12 +275,20 @@ func readResponses(reader io.Reader, send func(StreamChunk) bool) error {
 					return nil
 				}
 			}
+		case "response.function_call_arguments.delta":
+			sawArguments = true
 		case "error":
 			return fmt.Errorf("responses stream: %s", event.Message)
 		case "response.failed", "response.incomplete", "response.completed":
+			if event.Type != "response."+event.Response.Status {
+				return fmt.Errorf("responses stream: %s with status %q", event.Type, event.Response.Status)
+			}
 			out, err := event.Response.result()
 			if err != nil {
 				return err
+			}
+			if sawArguments && event.Response.Status == "completed" && len(out.ToolCalls) == 0 {
+				return fmt.Errorf("responses stream: missing final function call")
 			}
 			if !sentReasoning && out.ReasoningContent != "" && !send(StreamChunk{Reasoning: out.ReasoningContent}) {
 				return nil
