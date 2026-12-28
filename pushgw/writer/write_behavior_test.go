@@ -14,6 +14,7 @@ import (
 	"github.com/golang/protobuf/proto"
 	"github.com/golang/snappy"
 	"github.com/prometheus/client_golang/api"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/common/model"
 	"github.com/prometheus/prometheus/prompb"
 	"github.com/stretchr/testify/require"
@@ -26,6 +27,7 @@ func cleanupWriteMetrics(t *testing.T) string {
 		pstat.CounterWriteTotal.DeleteLabelValues(key)
 		pstat.CounterWriteErrorTotal.DeleteLabelValues(key)
 		pstat.ForwardDuration.DeleteLabelValues(key)
+		pstat.CounterDroppedBlocks.DeletePartialMatch(prometheus.Labels{"url": key})
 	})
 	return key
 }

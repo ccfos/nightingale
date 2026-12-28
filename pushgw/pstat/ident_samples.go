@@ -1,6 +1,7 @@
 package pstat
 
 import (
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -39,10 +40,16 @@ func NewIdentSampleCounter(opts prometheus.CounterOpts, identLabel string) *Iden
 }
 
 func (c *IdentSampleCounter) Inc(ident string) {
+	c.Add(ident, 1)
+}
+
+// Add counts n samples of ident. The ident is copied when it is first seen, so the caller
+// may pass a string that points into a request buffer.
+func (c *IdentSampleCounter) Add(ident string, n uint64) {
 	c.mu.RLock()
 	s, has := c.idents[ident]
 	if has {
-		s.total.Add(1)
+		s.total.Add(n)
 	}
 	c.mu.RUnlock()
 	if has {
@@ -53,9 +60,9 @@ func (c *IdentSampleCounter) Inc(ident string) {
 	s, has = c.idents[ident]
 	if !has {
 		s = &identSamples{}
-		c.idents[ident] = s
+		c.idents[strings.Clone(ident)] = s
 	}
-	s.total.Add(1)
+	s.total.Add(n)
 	c.mu.Unlock()
 }
 

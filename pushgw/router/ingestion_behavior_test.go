@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"sync/atomic"
 	"testing"
 
 	"github.com/ccfos/nightingale/v6/memsto"
@@ -26,11 +25,9 @@ import (
 
 func ingestionRouter(t *testing.T) (*Router, *[]prompb.TimeSeries) {
 	t.Helper()
-	counter := atomic.LoadUint64(&globalCounter)
 	total, byIdent := pstat.CounterSampleTotal, pstat.CounterSampleReceivedByIdent
 	drop, overLimit := pstat.CounterDropSampleTotal, pstat.CounterPushQueueOverLimitTotal
 	t.Cleanup(func() {
-		atomic.StoreUint64(&globalCounter, counter)
 		pstat.CounterSampleTotal, pstat.CounterSampleReceivedByIdent = total, byIdent
 		pstat.CounterDropSampleTotal, pstat.CounterPushQueueOverLimitTotal = drop, overLimit
 	})

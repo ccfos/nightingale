@@ -7,7 +7,6 @@ import (
 	"io/ioutil"
 	"net/http"
 	"strings"
-	"sync/atomic"
 
 	"github.com/ccfos/nightingale/v6/pushgw/pstat"
 	"github.com/gin-gonic/gin"
@@ -222,13 +221,12 @@ func (r *Router) datadogSeries(c *gin.Context) {
 		return
 	}
 
-	queueid := fmt.Sprint(atomic.AddUint64(&globalCounter, 1) % uint64(r.Pushgw.WriterOpt.QueueNumber))
-
 	var (
-		succ int
-		fail int
-		msg  = "received"
-		ids  = make(map[string]struct{})
+		succ  int
+		fail  int
+		msg   = "received"
+		ids   = make(map[string]struct{})
+		batch = r.newIngestBatch(c, cnt)
 	)
 
 	for i := 0; i < cnt; i++ {
@@ -252,25 +250,20 @@ func (r *Router) datadogSeries(c *gin.Context) {
 		if ident != "" {
 			if r.Pushgw.GetHeartbeatFromMetric {
 				// register host
-				ids[ident] = struct{}{}
+				registerIdent(ids, ident)
 			}
 
 			// fill tags
-			target, has := r.TargetCache.Get(ident)
-			if has {
-				r.AppendLabels(pt, target, r.BusiGroupCache)
-			}
-
-			pstat.CounterSampleReceivedByIdent.Inc(ident)
+			batch.enrich(pt, ident)
 		}
 
-		err = r.ForwardToQueue(c.ClientIP(), queueid, pt)
-		if err != nil {
-			c.String(r.Pushgw.WriterOpt.OverLimitStatusCode, err.Error())
-			return
-		}
-
+		batch.add(pt)
 		succ++
+	}
+
+	if err := batch.push(); err != nil {
+		c.String(r.Pushgw.WriterOpt.OverLimitStatusCode, err.Error())
+		return
 	}
 
 	if succ > 0 {
