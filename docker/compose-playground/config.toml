@@ -1,0 +1,52 @@
+[Global]
+RunMode = "release"
+
+[Log]
+Level = "INFO"
+Output = "stdout"
+
+[HTTP]
+Host = "0.0.0.0"
+Port = 17000
+PProf = false
+ReadTimeout = 20
+WriteTimeout = 40
+IdleTimeout = 120
+ShutdownTimeout = 10
+MaxContentLength = 67108864
+
+[HTTP.APIForAgent]
+Enable = true
+
+[HTTP.JWTAuth]
+AccessExpired = 1500
+RefreshExpired = 10080
+RedisKeyPrefix = "/jwt/"
+
+[HTTP.TokenAuth]
+Enable = true
+
+[DB]
+DBType = "sqlite"
+DSN = "data/n9e.db"
+
+[Redis]
+RedisType = "miniredis"
+
+[Alert.Heartbeat]
+Interval = 1000
+EngineName = "default"
+
+[Center]
+MetricsYamlFile = "./etc/metrics.yaml"
+I18NHeaderKey = "X-Language"
+
+[EmbeddedTSDB]
+Enable = true
+Dir = "data/tsdb"
+RetentionDuration = "1d"
+MaxBytes = "1GiB"
+
+[Pushgw]
+LabelRewrite = true
+ForceUseServerTS = true

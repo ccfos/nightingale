@@ -30,7 +30,7 @@ func (d *Doris) readRows(ctx context.Context, database, query string, limit int6
 	}
 	queryCtx, cancel := d.createTimeoutContext(ctx)
 	defer cancel()
-	db, err := d.NewConn(queryCtx, database)
+	db, err := d.connForCtx(queryCtx, database)
 	if err != nil {
 		return 0, err
 	}
@@ -145,16 +145,12 @@ func (d *Doris) readRows(ctx context.Context, database, query string, limit int6
 	return count, nil
 }
 
-func (d *Doris) readDSN(database string) string {
-	return fmt.Sprintf("%s:%s@tcp(%s)/%s?charset=utf8", d.User, d.Password, d.Addr, database)
-}
-
 func (d *Doris) openFreshConnection(ctx context.Context, db *sql.DB, database string) (driver.Conn, error) {
 	factory, ok := db.Driver().(driver.DriverContext)
 	if !ok {
 		return nil, fmt.Errorf("Doris driver does not support contextual connections")
 	}
-	connector, err := factory.OpenConnector(d.readDSN(database))
+	connector, err := factory.OpenConnector(d.dsnForCtx(ctx, database))
 	if err != nil {
 		return nil, err
 	}

@@ -39,21 +39,48 @@ tags:
 
 Operating system support: Linux kernel 2.6.32+ / Windows 10+ or Server 2008+ / macOS 10.15+.
 
-## Quickest Path: One-Click Install
+## Linux quick install with Nightingale v9+
 
-If the nightingale server is v9+ and bundles categraf, a single command on the target
-host does everything below (download, unpack, rewrite the reporting address, register
-and start the systemd service):
+When Nightingale bundles Categraf, its installer downloads the package, configures
+reporting and starts the systemd service. Run each step separately in the same
+shell. Never pipe a remote script into a privileged shell.
+
+**Download** the installer as a regular user. Replace `https://n9e.example.com`
+with your trusted Nightingale HTTPS URL, including the port if needed.
 
 ```bash
-curl -sSfL 'http://N9E_HOST:17000/api/n9e/agents/categraf/install.sh' | sudo bash -s -- --server 'http://N9E_HOST:17000'
+N9E_URL='https://n9e.example.com'
+installer=$(mktemp) &&
+  curl -fsSL --proto '=https' "$N9E_URL/api/n9e/agents/categraf/install.sh" -o "$installer"
 ```
 
-The address is filled in by the server, so nothing has to be edited by hand. The same
-command is available from the machine list page ("Install Categraf"), which also waits
-for the host to report. Useful flags: `--force` (reinstall/upgrade), `--dir <path>`,
-`--auth user:pass` (when the agent API requires basic auth). Note the `bash -s --`
-form: `| sudo bash --force` silently drops the flag.
+**Verify** the script. Nightingale renders it per request. Obtain the SHA-256
+of the reviewed script for this exact URL and deployment from your administrator
+through a separate trusted channel. Replace the placeholder below. Stop if the
+download or verification fails. If you have no trusted checksum, install manually.
+
+```bash
+expected_sha256='REPLACE_WITH_TRUSTED_SHA256'
+printf '%s  %s\n' "$expected_sha256" "$installer" | sha256sum -c -
+```
+
+**Review** the entire file, especially the package version, download sources
+(`DOWNLOAD_BASE` and `GITHUB_BASE`), reporting address and systemd changes.
+
+```bash
+less "$installer"
+```
+
+**Install** only after review. Recheck the same file before running it with sudo.
+
+```bash
+printf '%s  %s\n' "$expected_sha256" "$installer" | sha256sum -c - &&
+  sudo bash "$installer" --server "$N9E_URL" --download-base "$N9E_URL" &&
+  rm -f "$installer"
+```
+
+Append installer flags after the script path, e.g. `--force` (reinstall/upgrade),
+`--dir <path>` or `--auth user:pass` (when the agent API requires basic auth).
 
 If the server is older, does not bundle the package, or the host is not Linux, fall
 back to the manual steps below.
@@ -141,6 +168,9 @@ After editing, run `systemctl daemon-reload && systemctl restart categraf`.
 
 ### Option B: Docker
 
+Both examples pin Categraf to `v0.5.15`. When upgrading, choose a version or
+image digest you have tested in your environment.
+
 Minimal (collects only in-container/network metrics):
 
 ```bash
@@ -149,7 +179,7 @@ docker run -td \
   --restart=always \
   -e TZ=Asia/Shanghai \
   -v /home/flashcat/categraf/conf/:/etc/categraf/conf \
-  flashcatcloud/categraf:latest
+  flashcatcloud/categraf:v0.5.15
 ```
 
 **Collecting host CPU/memory/disk** (the most common case; you must mount the host's `/proc` `/sys` and use host networking):
@@ -166,7 +196,7 @@ docker run -td \
   -v /home/flashcat/categraf/conf/:/etc/categraf/conf \
   -v /proc:/hostfs/proc:ro \
   -v /sys:/hostfs/sys:ro \
-  flashcatcloud/categraf:latest
+  flashcatcloud/categraf:v0.5.15
 ```
 
 Resource limits: append `--cpus=2 --memory=1g`.
@@ -199,14 +229,16 @@ On K8s you typically use a DaemonSet (one per Node to collect host metrics) + a 
 
 ## Step 4: Verify
 
-### 4.1 Single-plugin debugging (does not actually report, prints once)
+### 4.1 Test selected inputs
 
 ```bash
 ./categraf --test --inputs cpu              # test just one
 ./categraf --test --inputs cpu:mem:disk     # use colons to separate multiple
 ```
 
-If metric lines appear on stdout, local collection is OK; if it errors out (failed to connect to mysql / insufficient permissions, etc.), get past this step before starting the service.
+Metric lines on stdout confirm local collection. In v0.5.15, test mode keeps
+printing metrics and can still send heartbeats. Press Ctrl+C to stop. Resolve
+any collection errors before starting the service.
 
 ### 4.2 Reload config (without restarting the process)
 

@@ -89,8 +89,10 @@ func TestTaskTplPut_ReplacesEditableFieldsAndHosts(t *testing.T) {
 		Batch: 2, Tolerance: 1, Timeout: 60, Pause: "1,2", Args: "arg", Account: "nobody", AuthLevel: 3,
 	}
 	handler := func(c *gin.Context) { c.Params = append(c.Params, gin.Param{Key: "tid", Value: "1"}); rt.taskTplPut(c) }
+	admin := seedBusiGroupAdmin(t, rt, 7)
+	admin.Username = "editor"
 
-	w := identityRequest(t, rt, handler, form, "7", &models.User{Username: "editor"})
+	w := identityRequest(t, rt, handler, form, "7", admin)
 
 	require.Empty(t, identityReply(t, w, nil))
 	var saved models.TaskTpl
@@ -113,11 +115,11 @@ func TestTaskTplPut_ReplacesEditableFieldsAndHosts(t *testing.T) {
 
 func TestTaskTplDel_RejectsTemplatesReferencedByAlertRules(t *testing.T) {
 	rt := identityRouter(t, &models.TaskTpl{}, &models.AlertRule{})
-	require.NoError(t, rt.Ctx.DB.Create(&models.TaskTpl{Id: 1, Title: "used"}).Error)
+	require.NoError(t, rt.Ctx.DB.Create(&models.TaskTpl{Id: 1, GroupId: 7, Title: "used"}).Error)
 	require.NoError(t, rt.Ctx.DB.Create(&models.AlertRule{Id: 9, RuleConfig: `{"tpl_id":1}`}).Error)
 	handler := func(c *gin.Context) { c.Params = append(c.Params, gin.Param{Key: "tid", Value: "1"}); rt.taskTplDel(c) }
 
-	w := identityRequest(t, rt, handler, nil, "7", nil)
+	w := identityRequest(t, rt, handler, nil, "7", seedBusiGroupAdmin(t, rt, 7))
 
 	require.Contains(t, identityReply(t, w, nil), "used by alert rule ids([9])")
 	var saved models.TaskTpl
@@ -128,11 +130,11 @@ func TestTaskTplDel_RejectsTemplatesReferencedByAlertRules(t *testing.T) {
 func TestTaskTplDel_RemovesTemplateAndHostBindings(t *testing.T) {
 	rt := identityRouter(t, &models.TaskTpl{}, &models.AlertRule{})
 	require.NoError(t, rt.Ctx.DB.Table("task_tpl_host").AutoMigrate(&models.TaskTplHost{}))
-	require.NoError(t, rt.Ctx.DB.Create(&models.TaskTpl{Id: 1, Title: "unused"}).Error)
+	require.NoError(t, rt.Ctx.DB.Create(&models.TaskTpl{Id: 1, GroupId: 7, Title: "unused"}).Error)
 	require.NoError(t, rt.Ctx.DB.Table("task_tpl_host").Create(&models.TaskTplHost{Id: 1, Host: "old"}).Error)
 	handler := func(c *gin.Context) { c.Params = append(c.Params, gin.Param{Key: "tid", Value: "1"}); rt.taskTplDel(c) }
 
-	w := identityRequest(t, rt, handler, nil, "7", nil)
+	w := identityRequest(t, rt, handler, nil, "7", seedBusiGroupAdmin(t, rt, 7))
 
 	require.Empty(t, identityReply(t, w, nil))
 	var count int64
@@ -161,9 +163,9 @@ func TestTaskTplTags_BindsAndUnbindsTrimmedTags(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rt := identityRouter(t, &models.TaskTpl{})
-			require.NoError(t, rt.Ctx.DB.Create(&models.TaskTpl{Id: 1, Tags: "a c "}).Error)
+			require.NoError(t, rt.Ctx.DB.Create(&models.TaskTpl{Id: 1, GroupId: 7, Tags: "a c "}).Error)
 
-			w := identityRequest(t, rt, tc.handler(rt), tplTagsForm{Ids: []int64{404, 1}, Tags: tc.tags}, "7", nil)
+			w := identityRequest(t, rt, tc.handler(rt), tplTagsForm{Ids: []int64{404, 1}, Tags: tc.tags}, "7", seedBusiGroupAdmin(t, rt, 7))
 
 			require.Empty(t, identityReply(t, w, nil))
 			var got models.TaskTpl

@@ -189,6 +189,8 @@ func (rt *Router) taskTplPut(c *gin.Context) {
 		return
 	}
 
+	rt.bgrwCheck(c, tpl.GroupId)
+
 	user := c.MustGet("user").(*models.User)
 
 	var f taskTplForm
@@ -225,6 +227,8 @@ func (rt *Router) taskTplDel(c *gin.Context) {
 		ginx.NewRender(c).Message(nil)
 		return
 	}
+
+	rt.bgrwCheck(c, tpl.GroupId)
 
 	ids, err := models.GetAlertRuleIdsByTaskId(rt.Ctx, tid)
 	ginx.Dangerous(err)
@@ -270,6 +274,27 @@ func (f *tplTagsForm) Verify() {
 	}
 }
 
+// writableTaskTpls loads the templates to edit, skipping missing ones, and
+// requires write permission on the busi group of every one of them.
+func (rt *Router) writableTaskTpls(c *gin.Context, ids []int64) []*models.TaskTpl {
+	tpls := make([]*models.TaskTpl, 0, len(ids))
+	bgids := make([]int64, 0, len(ids))
+	for i := 0; i < len(ids); i++ {
+		tpl, err := models.TaskTplGet(rt.Ctx, "id = ?", ids[i])
+		ginx.Dangerous(err)
+
+		if tpl == nil {
+			continue
+		}
+
+		tpls = append(tpls, tpl)
+		bgids = append(bgids, tpl.GroupId)
+	}
+	rt.bgrwChecks(c, bgids)
+
+	return tpls
+}
+
 func (rt *Router) taskTplBindTags(c *gin.Context) {
 	var f tplTagsForm
 	ginx.BindJSON(c, &f)
@@ -277,14 +302,7 @@ func (rt *Router) taskTplBindTags(c *gin.Context) {
 
 	username := c.MustGet("username").(string)
 
-	for i := 0; i < len(f.Ids); i++ {
-		tpl, err := models.TaskTplGet(rt.Ctx, "id = ?", f.Ids[i])
-		ginx.Dangerous(err)
-
-		if tpl == nil {
-			continue
-		}
-
+	for _, tpl := range rt.writableTaskTpls(c, f.Ids) {
 		ginx.Dangerous(tpl.AddTags(rt.Ctx, f.Tags, username))
 	}
 
@@ -298,14 +316,7 @@ func (rt *Router) taskTplUnbindTags(c *gin.Context) {
 
 	username := c.MustGet("username").(string)
 
-	for i := 0; i < len(f.Ids); i++ {
-		tpl, err := models.TaskTplGet(rt.Ctx, "id = ?", f.Ids[i])
-		ginx.Dangerous(err)
-
-		if tpl == nil {
-			continue
-		}
-
+	for _, tpl := range rt.writableTaskTpls(c, f.Ids) {
 		ginx.Dangerous(tpl.DelTags(rt.Ctx, f.Tags, username))
 	}
 

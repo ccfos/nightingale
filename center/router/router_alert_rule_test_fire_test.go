@@ -457,9 +457,11 @@ func TestRedactSensitive(t *testing.T) {
 	}
 }
 
-// 同一 用户+业务组 10 秒内重复触发应被限流
+// A repeated fire by the same user in the same busi group within the
+// configured interval is rate limited.
 func TestAlertRuleTestFire_RateLimit(t *testing.T) {
 	rt, _, bgid := setupTestFire(t)
+	rt.Center.TestFire.MinInterval = time.Minute
 
 	form := AlertRuleTestFireForm{
 		SkipSend: true,
@@ -469,7 +471,50 @@ func TestAlertRuleTestFire_RateLimit(t *testing.T) {
 		t.Fatal("first call should succeed")
 	}
 	if _, panicked := callTestFire(t, rt, bgid, form); !panicked {
-		t.Fatal("second call within 10s should be rate limited")
+		t.Fatal("second call within the interval should be rate limited")
+	}
+}
+
+func TestTestFireAllow(t *testing.T) {
+	testFireMu.Lock()
+	testFireLastRun = map[string]time.Time{}
+	testFireMu.Unlock()
+
+	const interval = time.Minute
+	if !testFireAllow("1:1", interval) {
+		t.Fatal("first fire should be allowed")
+	}
+	if testFireAllow("1:1", interval) {
+		t.Fatal("second fire within the interval should be rejected")
+	}
+	if !testFireAllow("1:2", interval) {
+		t.Fatal("another busi group should not share the limit")
+	}
+
+	// Pretend the last fire happened before the interval.
+	testFireMu.Lock()
+	testFireLastRun["1:1"] = time.Now().Add(-2 * interval)
+	testFireMu.Unlock()
+	if !testFireAllow("1:1", interval) {
+		t.Fatal("fire after the interval should be allowed")
+	}
+}
+
+func TestTestFireMinInterval(t *testing.T) {
+	cases := []struct {
+		configured time.Duration
+		want       time.Duration
+	}{
+		{0, defaultTestFireMinInterval},
+		{-time.Second, defaultTestFireMinInterval},
+		{5 * time.Second, 5 * time.Second},
+	}
+	for _, tc := range cases {
+		rt := &Router{}
+		rt.Center.TestFire.MinInterval = tc.configured
+		if got := rt.testFireMinInterval(); got != tc.want {
+			t.Fatalf("configured %v: want %v, got %v", tc.configured, tc.want, got)
+		}
 	}
 }
 

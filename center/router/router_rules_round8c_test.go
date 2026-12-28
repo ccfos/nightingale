@@ -88,7 +88,8 @@ func TestR8cHostRuleTargetsDatabaseFallback(t *testing.T) {
 
 func TestR8cUpdateTriggersPreservesQueryAndValidatesSeverity(t *testing.T) {
 	rt := r8cRouter(t, &models.AlertRule{})
-	require.NoError(t, rt.Ctx.DB.Create(&models.AlertRule{Id: 1, Name: "host", Prod: "host", Cate: "host", RuleConfig: `{"queries":[{"key":"hosts","op":"==","values":["node"]}],"triggers":[{"type":"target_miss","severity":2}]}`}).Error)
+	seedBusiGroupAdmin(t, rt, 1)
+	require.NoError(t, rt.Ctx.DB.Create(&models.AlertRule{Id: 1, GroupId: 1, Name: "host", Prod: "host", Cate: "host", RuleConfig: `{"queries":[{"key":"hosts","op":"==","values":["node"]}],"triggers":[{"type":"target_miss","severity":2}]}`}).Error)
 	for _, severity := range []int{1, 4} {
 		form := alertRuleFieldForm{Ids: []int64{1}, Action: "update_triggers", Fields: map[string]interface{}{"triggers": []map[string]interface{}{{"type": "target_miss", "severity": severity}}}}
 		w := r8cRequest(t, rt.alertRulePutFields, form, "/1")

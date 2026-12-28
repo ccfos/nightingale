@@ -37,6 +37,8 @@ func TestValidateReadOnlyRejectsWrites(t *testing.T) {
 		{"grant", "GRANT ALL ON *.* TO 'x'@'%'"},
 		{"set variable", "SET GLOBAL general_log = 1"},
 		{"truncate", "TRUNCATE TABLE users"},
+		{"truncate bare table", "TRUNCATE users"},
+		{"truncate backtick table", "TRUNCATE `users`"},
 		{"insert", "INSERT INTO users VALUES (1)"},
 		{"update", "UPDATE users SET name = 'x'"},
 		{"ck attach", "ATTACH TABLE users"},
@@ -61,6 +63,10 @@ func TestValidateReadOnlyRejectsWrites(t *testing.T) {
 		// 同时是函数名的关键字，语句形态仍须拒绝
 		{"replace into", "REPLACE INTO users VALUES (1)"},
 		{"merge into", "MERGE INTO t USING s ON t.id = s.id"},
+
+		// 行注释 -- 在 Doris/PG/CK/TDengine 中不要求后跟空白，必须剥离以免 --' 吞掉后续多语句
+		{"double dash comment quote bypass drop", "SELECT 1 --'\n; DROP TABLE x --'"},
+		{"double dash comment quote bypass outfile", "SELECT 1 --'\n; SELECT * FROM t INTO OUTFILE '/tmp/x' --'"},
 
 		// 空语句
 		{"empty", "   "},
@@ -107,6 +113,10 @@ func TestValidateReadOnlyAllowsReads(t *testing.T) {
 		// 否则分享链接下面板报错、登录态却正常，排查成本极高
 		{"replace function", "SELECT REPLACE(name, 'a', 'b') FROM t"},
 		{"replace function lowercase", "SELECT replace(host, '-', '_') AS h FROM metrics"},
+		{"truncate math function", "SELECT TRUNCATE(x, 2) FROM metrics"},
+		{"truncate math function lowercase", "SELECT truncate(cpu, 2) AS c FROM metrics"},
+		{"column named truncate", "SELECT truncate FROM metrics"},
+		{"column named truncate with alias", "SELECT truncate AS v FROM metrics"},
 		{"column named load", "SELECT ts, load FROM metrics"},
 		{"ck merge table function", "SELECT merge(x) FROM t"},
 		{"column named copy_count", "SELECT copy_count FROM t"},
@@ -114,6 +124,10 @@ func TestValidateReadOnlyAllowsReads(t *testing.T) {
 
 		// 变量插值后的常见形态（多选变量拼成正则/IN 列表）
 		{"multi value variable", "SELECT * FROM t WHERE host IN ('a','b','c') AND ts > 1755500000"},
+
+		// 双减号算术 vs 行注释
+		{"double minus arithmetic", "SELECT 1--2"},
+		{"double dash space line comment", "SELECT 1 -- comment"},
 	}
 
 	for _, tt := range cases {

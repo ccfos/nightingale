@@ -45,6 +45,8 @@ func setupAlertRulePutFieldsTest(t *testing.T) (*Router, *ctx.Context, int64) {
 		t.Fatalf("seed alert rule: %v", err)
 	}
 
+	seedBusiGroupAdmin(t, rt, 1)
+
 	return rt, c, rule.Id
 }
 
@@ -61,6 +63,7 @@ func callPutFields(t *testing.T, rt *Router, form alertRuleFieldForm) {
 	c.Request = httptest.NewRequest("PUT", "/", bytes.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Set("username", "editor")
+	c.Set("user", &models.User{Username: "editor", RolesLst: []string{models.AdminRole}})
 
 	defer func() {
 		if r := recover(); r != nil {

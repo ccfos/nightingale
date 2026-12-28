@@ -2,6 +2,7 @@ package naming
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -77,31 +78,38 @@ func (n *Naming) loopHeartbeat() {
 	}
 }
 
+// activeWindowSec is how recent, in seconds, a heartbeat must be for its instance to count as alive.
+const activeWindowSec = 30
+
+// A round slower than slowHeartbeat is logged: much slower and the heartbeats instances read back
+// of each other fall outside the active window.
+const slowHeartbeat = activeWindowSec * time.Second / 3
+
 func (n *Naming) heartbeat() error {
-	var datasourceIds []int64
-	var err error
+	start := time.Now()
+	defer func() {
+		cost := time.Since(start)
+		n.astats.GaugeHeartbeatDuration.Set(cost.Seconds())
+		if cost > slowHeartbeat {
+			logger.Warningf("heartbeat took %s, approaching the %ds active window, check the latency of table alerting_engines", cost, activeWindowSec)
+		}
+	}()
 
 	// 在页面上维护实例和集群的对应关系
-	datasourceIds, err = models.GetDatasourceIdsByEngineName(n.ctx, n.heartbeatConfig.EngineName)
+	datasourceIds, err := models.GetDatasourceIdsByEngineName(n.ctx, n.heartbeatConfig.EngineName)
 	if err != nil {
 		return err
 	}
 
-	if len(datasourceIds) == 0 {
-		err := models.AlertingEngineHeartbeatWithCluster(n.ctx, n.heartbeatConfig.Endpoint, n.heartbeatConfig.EngineName, 0)
-		if err != nil {
-			logger.Warningf("heartbeat with cluster %s err:%v", "", err)
-			n.astats.CounterHeartbeatErrorTotal.WithLabelValues().Inc()
-		}
-	} else {
-		for i := 0; i < len(datasourceIds); i++ {
-			err := models.AlertingEngineHeartbeatWithCluster(n.ctx, n.heartbeatConfig.Endpoint, n.heartbeatConfig.EngineName, datasourceIds[i])
-			if err != nil {
-				logger.Warningf("heartbeat with cluster %d err:%v", datasourceIds[i], err)
-				n.astats.CounterHeartbeatErrorTotal.WithLabelValues().Inc()
-			}
-		}
+	// With no datasource, report datasource_id=0 so the instance still shows in the engine list.
+	// The HostDatasource row feeds the hash ring of host rules.
+	reportIds := make([]int64, 0, len(datasourceIds)+2)
+	reportIds = append(reportIds, datasourceIds...)
+	if len(reportIds) == 0 {
+		reportIds = append(reportIds, 0)
 	}
+	reportIds = append(reportIds, HostDatasource)
+	reported := n.reportHeartbeats(reportIds)
 
 	if len(datasourceIds) == 0 {
 		DatasourceHashRing.Clear(n.heartbeatConfig.EngineName)
@@ -110,26 +118,30 @@ func (n *Naming) heartbeat() error {
 		}
 	}
 
+	dsServers, hostServers, hostOk := n.activeServersOf(datasourceIds)
+
+	var selfAdded []string
 	newDatasource := make(map[int64]struct{})
-	for i := 0; i < len(datasourceIds); i++ {
-		newDatasource[datasourceIds[i]] = struct{}{}
-		servers, err := n.ActiveServers(datasourceIds[i])
-		if err != nil {
-			logger.Warningf("heartbeat %d get active server err:%v", datasourceIds[i], err)
-			n.astats.CounterHeartbeatErrorTotal.WithLabelValues().Inc()
+	for _, dsId := range datasourceIds {
+		newDatasource[dsId] = struct{}{}
+		servers, ok := dsServers[dsId]
+		if !ok {
 			continue
 		}
 
-		sort.Strings(servers)
-		newss := strings.Join(servers, " ")
+		key := fmt.Sprintf("%d", dsId)
+		if _, ok := reported[dsId]; ok && n.ensureSelf(&servers) {
+			selfAdded = append(selfAdded, key)
+		}
 
-		oldss, exists := localss[datasourceIds[i]]
+		newss := strings.Join(servers, " ")
+		oldss, exists := localss[dsId]
 		if exists && oldss == newss {
 			continue
 		}
 
-		RebuildConsistentHashRing(fmt.Sprintf("%d", datasourceIds[i]), servers)
-		localss[datasourceIds[i]] = newss
+		RebuildConsistentHashRing(key, servers)
+		localss[dsId] = newss
 	}
 
 	for dsId := range localss {
@@ -140,31 +152,133 @@ func (n *Naming) heartbeat() error {
 	}
 
 	// host 告警使用的是 hash ring
-	err = models.AlertingEngineHeartbeatWithCluster(n.ctx, n.heartbeatConfig.Endpoint, n.heartbeatConfig.EngineName, HostDatasource)
-	if err != nil {
-		logger.Warningf("heartbeat with cluster %s err:%v", "", err)
-		n.astats.CounterHeartbeatErrorTotal.WithLabelValues().Inc()
+	if _, ok := reported[HostDatasource]; ok && hostOk && n.ensureSelf(&hostServers) {
+		selfAdded = append(selfAdded, n.heartbeatConfig.EngineName)
 	}
-
-	servers, err := n.ActiveServersByEngineName()
-	if err != nil {
-		logger.Warningf("heartbeat %d get active server err:%v", HostDatasource, err)
-		n.astats.CounterHeartbeatErrorTotal.WithLabelValues().Inc()
+	n.warnSelfAdded(selfAdded)
+	if !hostOk {
 		return nil
 	}
 
-	sort.Strings(servers)
-	newss := strings.Join(servers, " ")
-
+	newss := strings.Join(hostServers, " ")
 	oldss, exists := localHostServers[n.heartbeatConfig.EngineName]
 	if exists && oldss == newss {
 		return nil
 	}
 
-	RebuildConsistentHashRing(n.heartbeatConfig.EngineName, servers)
+	RebuildConsistentHashRing(n.heartbeatConfig.EngineName, hostServers)
 	localHostServers[n.heartbeatConfig.EngineName] = newss
 
 	return nil
+}
+
+// reportHeartbeats reports the heartbeat of this instance on datasourceIds and returns the ones
+// reported successfully. The center writes them in one batch; an edge calls the center per datasource.
+func (n *Naming) reportHeartbeats(datasourceIds []int64) map[int64]struct{} {
+	reported := make(map[int64]struct{}, len(datasourceIds))
+
+	if n.ctx.IsCenter {
+		err := models.AlertingEngineHeartbeatBatch(n.ctx, n.heartbeatConfig.Endpoint, n.heartbeatConfig.EngineName, datasourceIds)
+		if err != nil {
+			logger.Warningf("heartbeat with cluster %s datasources %v err:%v", n.heartbeatConfig.EngineName, datasourceIds, err)
+			n.astats.CounterHeartbeatErrorTotal.WithLabelValues().Inc()
+			return reported
+		}
+		for _, dsId := range datasourceIds {
+			reported[dsId] = struct{}{}
+		}
+		return reported
+	}
+
+	for _, dsId := range datasourceIds {
+		err := models.AlertingEngineHeartbeatWithCluster(n.ctx, n.heartbeatConfig.Endpoint, n.heartbeatConfig.EngineName, dsId)
+		if err != nil {
+			logger.Warningf("heartbeat with cluster %d err:%v", dsId, err)
+			n.astats.CounterHeartbeatErrorTotal.WithLabelValues().Inc()
+			continue
+		}
+		reported[dsId] = struct{}{}
+	}
+	return reported
+}
+
+// activeServersOf returns the alive instances of each datasource and of this engine cluster (for host
+// rules), sorted and deduplicated. A datasource whose query failed is absent from dsServers, and hostOk
+// is false when the engine cluster query failed; the caller keeps the existing ring in both cases.
+// The center reads them all with one query; an edge calls the center per datasource.
+func (n *Naming) activeServersOf(datasourceIds []int64) (dsServers map[int64][]string, hostServers []string, hostOk bool) {
+	dsServers = make(map[int64][]string, len(datasourceIds))
+
+	if !n.ctx.IsCenter {
+		for _, dsId := range datasourceIds {
+			servers, err := n.ActiveServers(dsId)
+			if err != nil {
+				logger.Warningf("heartbeat %d get active server err:%v", dsId, err)
+				n.astats.CounterHeartbeatErrorTotal.WithLabelValues().Inc()
+				continue
+			}
+			dsServers[dsId] = sortedUnique(servers)
+		}
+
+		servers, err := n.ActiveServersByEngineName()
+		if err != nil {
+			logger.Warningf("heartbeat %d get active server err:%v", HostDatasource, err)
+			n.astats.CounterHeartbeatErrorTotal.WithLabelValues().Inc()
+			return dsServers, nil, false
+		}
+		return dsServers, sortedUnique(servers), true
+	}
+
+	rows, err := models.AlertingEngineGetsAliveOfCluster(n.ctx, time.Now().Unix()-activeWindowSec, n.heartbeatConfig.EngineName, datasourceIds)
+	if err != nil {
+		logger.Warningf("heartbeat get active servers of cluster %s err:%v", n.heartbeatConfig.EngineName, err)
+		n.astats.CounterHeartbeatErrorTotal.WithLabelValues().Inc()
+		return dsServers, nil, false
+	}
+
+	for _, dsId := range datasourceIds {
+		dsServers[dsId] = nil
+	}
+	for _, row := range rows {
+		if servers, ok := dsServers[row.DatasourceId]; ok {
+			dsServers[row.DatasourceId] = append(servers, row.Instance)
+		}
+		if row.EngineCluster == n.heartbeatConfig.EngineName {
+			hostServers = append(hostServers, row.Instance)
+		}
+	}
+	for dsId, servers := range dsServers {
+		dsServers[dsId] = sortedUnique(servers)
+	}
+	return dsServers, sortedUnique(hostServers), true
+}
+
+// ensureSelf adds this instance to servers and reports whether it was missing. Call it only for the
+// rings this instance reported to in this round: the instance is alive, but when the database is so
+// slow that heartbeats read back outside the active window, no instance finds itself in the ring, IsHit
+// is false everywhere and the rules of that ring stop on every instance. Keeping self in the ring trades
+// that for rules possibly running on more than one instance.
+func (n *Naming) ensureSelf(servers *[]string) bool {
+	self := n.heartbeatConfig.Endpoint
+	i, found := slices.BinarySearch(*servers, self)
+	if found {
+		return false
+	}
+	*servers = slices.Insert(*servers, i, self)
+	return true
+}
+
+func (n *Naming) warnSelfAdded(rings []string) {
+	if len(rings) == 0 {
+		return
+	}
+	logger.Warningf("heartbeat of %s read back from table alerting_engines is older than %ds, keep it in hash rings %v; check the latency of the table",
+		n.heartbeatConfig.Endpoint, activeWindowSec, rings)
+}
+
+func sortedUnique(servers []string) []string {
+	sort.Strings(servers)
+	return slices.Compact(servers)
 }
 
 func (n *Naming) ActiveServers(datasourceId int64) ([]string, error) {

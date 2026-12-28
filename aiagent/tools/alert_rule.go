@@ -38,7 +38,9 @@ type alertRuleDetailResult struct {
 	PromQl        string            `json:"prom_ql,omitempty"`
 	RuleConfig    interface{}       `json:"rule_config,omitempty"`
 	EvalInterval  int               `json:"eval_interval,omitempty"`
-	ForDuration   int               `json:"for_duration,omitempty"`
+	CronPattern   string            `json:"cron_pattern,omitempty"`
+	FallbackCron  string            `json:"fallback_cron_pattern,omitempty"`
+	ForDuration   int               `json:"for_duration"`
 	AppendTags    []string          `json:"append_tags,omitempty"`
 	Annotations   map[string]string `json:"annotations,omitempty"`
 	RunbookUrl    string            `json:"runbook_url,omitempty"`
@@ -336,6 +338,7 @@ func getAlertRuleDetail(_ context.Context, deps *aiagent.ToolDeps, args map[stri
 		PromQl:        rule.PromQl,
 		RuleConfig:    rule.RuleConfigJson,
 		EvalInterval:  rule.PromEvalInterval,
+		CronPattern:   rule.CronPattern,
 		ForDuration:   rule.PromForDuration,
 		AppendTags:    rule.AppendTagsJSON,
 		Annotations:   rule.AnnotationsJSON,
@@ -343,6 +346,10 @@ func getAlertRuleDetail(_ context.Context, deps *aiagent.ToolDeps, args map[stri
 		NotifyRuleIds: rule.NotifyRuleIds,
 		CreateBy:      rule.CreateBy,
 		UpdateBy:      rule.UpdateBy,
+	}
+	if rule.CronPattern != "" && models.ValidateCronPattern(rule.CronPattern) != nil {
+		// Preserve the stored pattern and report the fallback used by NewAlertRuleWorker.
+		result.FallbackCron = "@every 60s"
 	}
 
 	bytes, _ := json.Marshal(result)

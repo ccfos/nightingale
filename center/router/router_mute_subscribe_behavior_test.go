@@ -248,12 +248,12 @@ func TestAlertMutePutFields_UpdatesExistingRowsAndSkipsMissingIDs(t *testing.T) 
 	rt := muteSubscribeRouter(t,
 		&models.AlertMute{},
 	)
-	mute := models.AlertMute{Id: 1, Cause: "keep", UpdateBy: "creator", UpdateAt: 1}
+	mute := models.AlertMute{Id: 1, GroupId: 1, Cause: "keep", UpdateBy: "creator", UpdateAt: 1}
 	require.NoError(t, mute.FE2DB())
 	require.NoError(t, rt.Ctx.DB.Create(&mute).Error)
 	form := alertMuteFieldForm{Ids: []int64{404, 1}, Fields: map[string]interface{}{"disabled": 1}}
 
-	w := muteSubscribeRequest(t, rt.alertMutePutFields, form, "/groups/1/objects/0/0", nil)
+	w := muteSubscribeRequest(t, rt.alertMutePutFields, form, "/groups/1/objects/0/0", seedBusiGroupAdmin(t, rt, 1))
 
 	require.Empty(t, muteSubscribeReply(t, w, nil))
 	var saved models.AlertMute
@@ -354,7 +354,8 @@ func TestAlertSubscribePut_ReplacesLegacyRuleIDWithoutMovingGroup(t *testing.T) 
 		Id: 1, Name: "updated", GroupId: 2, RuleId: 99, RuleIds: []int64{6, 7}, SeveritiesJson: []int{2},
 	}
 
-	w := muteSubscribeRequest(t, rt.alertSubscribePut, []models.AlertSubscribe{changed}, "/groups/1/objects/0/0", nil)
+	w := muteSubscribeRequest(t, rt.alertSubscribePut, []models.AlertSubscribe{changed}, "/groups/1/objects/0/0",
+		seedBusiGroupAdmin(t, rt, 1))
 
 	require.Empty(t, muteSubscribeReply(t, w, nil))
 	var saved models.AlertSubscribe

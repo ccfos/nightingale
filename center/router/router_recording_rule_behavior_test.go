@@ -175,14 +175,14 @@ func TestRecordingRulePutFields_SerializesDatasourceQueriesAndUpdatesAudit(t *te
 	rt := recordingBehaviorRouter(t,
 		&models.RecordingRule{},
 	)
-	require.NoError(t, rt.Ctx.DB.Create(&models.RecordingRule{Id: 1, Name: "keep"}).Error)
+	require.NoError(t, rt.Ctx.DB.Create(&models.RecordingRule{Id: 1, GroupId: 1, Name: "keep"}).Error)
 	queries := []models.DatasourceQuery{{MatchType: 0, Op: "in", Values: []interface{}{float64(3)}}}
 	form := recordRuleFieldForm{
 		Ids:    []int64{404, 1},
 		Fields: map[string]interface{}{"datasource_queries": queries, "disabled": 1, "cron_pattern": "@every 30s"},
 	}
 
-	w := recordingBehaviorRequest(t, rt.recordingRulePutFields, form, "", nil)
+	w := recordingBehaviorRequest(t, rt.recordingRulePutFields, form, "", seedBusiGroupAdmin(t, rt, 1))
 
 	require.Empty(t, recordingBehaviorReply(t, w, nil))
 	var saved models.RecordingRule

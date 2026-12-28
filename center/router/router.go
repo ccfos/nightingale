@@ -105,6 +105,9 @@ type Router struct {
 	// nil means agents run with no external tool sources.
 	AgentToolSourcesHook func(agent *models.AIAgent, me *models.User) []aiagent.ToolSource
 
+	// DorisShowTablesAllowed checks the database before the datasource is queried.
+	DorisShowTablesAllowed func(c *gin.Context, datasourceID int64, database string) bool
+
 	// aiSkillSyncOnce ensures the DB→FS full sync runs at most once per process
 	// lifetime (startup goroutine + first chat handler both call through the
 	// same once). aiSkillSyncMu serializes the full sync against single-skill
@@ -909,7 +912,7 @@ func (rt *Router) Config(r *gin.Engine) {
 			service.GET("/alert-mutes", rt.alertMuteGets)
 			service.GET("/active-alert-mutes", rt.activeAlertMuteGets)
 			service.POST("/alert-mutes", rt.alertMuteAddByService)
-			service.DELETE("/alert-mutes", rt.alertMuteDel)
+			service.DELETE("/alert-mutes", rt.alertMuteDelByService)
 
 			service.GET("/alert-cur-events", rt.alertCurEventsList)
 			service.GET("/alert-cur-events-get-by-rid", rt.alertCurEventsGetByRid)

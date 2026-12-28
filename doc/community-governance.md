@@ -20,7 +20,7 @@ Community users can register how they use Nightingale under **[Who is Using Nigh
 
 1. Joining discussions in [GitHub Issues](https://github.com/ccfos/nightingale/issues "GitHub Issues") and taking part in community activities;
 1. Submitting code patches;
-1. Translating, revising, extending, and improving the [documentation](https://n9e.github.io "documentation");
+1. Translating, revising, extending, and improving the [documentation](https://n9e.io "documentation");
 1. Sharing your experience with Nightingale and evangelizing the project;
 1. Submitting suggestions and criticism;
 
@@ -55,7 +55,7 @@ Committers are recorded and published in the **[COMMITTERS](https://github.com/c
 4. We recommend using Tencent Meeting for the regular project meetings (meeting ID to be announced);
 
 ## Documentation
-1. We recommend using [GitHub Pages](https://n9e.github.io "GitHub Pages") as the home for documentation;
+1. We recommend using [n9e.io](https://n9e.io "n9e.io") as the home for documentation;
 2. We recommend using the [Gitlink Wiki](https://www.gitlink.org.cn/ccfos/nightingale/wiki/faq "Gitlink Wiki") as the home for the FAQ;
 
 
@@ -63,7 +63,7 @@ Committers are recorded and published in the **[COMMITTERS](https://github.com/c
 
 1. We hold regular meetings between users, contributors, and PMC members to discuss development goals, designs, and progress, as well as the soundness and priority of incoming requirements;
 2. We hold regular meetups (online and offline) to create a healthy environment for users to exchange and share, and we publish the resulting material on the documentation site;
-3. We hold a regular Nightingale developer conference to share the [best user story](https://n9e.github.io/docs/prologue/share/ "best user story"), align on the annual development goals and plans, and discuss new technical directions;
+3. We hold a regular Nightingale developer conference to share the [best user story](https://github.com/ccfos/nightingale/issues/897 "best user story"), align on the annual development goals and plans, and discuss new technical directions;
 
 ## Philosophy
 

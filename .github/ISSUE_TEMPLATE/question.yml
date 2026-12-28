@@ -19,7 +19,7 @@ body:
     id: logs
     attributes:
       label: Relevant logs and configurations
-      description: Relevant error logs and the configurations of the related components. See the [docs](https://n9e.github.io/) for how to check logs.
+      description: Relevant error logs and the configurations of the related components. See the [docs](https://n9e.io/) for how to check logs.
       render: text
     validations:
       required: true

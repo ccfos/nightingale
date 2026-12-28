@@ -6,7 +6,7 @@ package embedded
 // scripts/build-qa-code-assets.sh: filtered source snapshots of the three
 // repos the doc-qa skill answers questions about, a manifest recording
 // the exact ref/commit each snapshot was taken from, and the rendered
-// Markdown pages of the docs site (https://n9e.github.io). Extracted at startup by
+// Markdown pages of the docs site (https://n9e.io). Extracted at startup by
 // skill.ExtractCodeCorpus; searched at runtime by the list_code / search_code
 // / read_code builtin tools.
 //

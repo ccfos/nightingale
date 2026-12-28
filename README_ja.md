@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=badge-ja"><img alt="Nightingale ライブデモを試す" src="https://img.shields.io/badge/Live%20Demo-play.n9e.io-6C53FF" /></a>
   <a href="https://github.com/ccfos/nightingale/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/ccfos/nightingale" /></a>
   <a href="https://pkg.go.dev/github.com/ccfos/nightingale/v6"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/ccfos/nightingale/v6.svg" /></a>
   <a href="https://coveralls.io/github/ccfos/nightingale?branch=main"><img alt="Coverage status" src="https://coveralls.io/repos/github/ccfos/nightingale/badge.svg?branch=main" /></a>
@@ -20,9 +21,10 @@
 </p>
 
 <p align="center">
+  <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=ja">ライブデモ</a> ·
   <a href="#クイックスタート">クイックスタート</a> ·
-  <a href="https://n9e.github.io/docs">ドキュメント</a> ·
-  <a href="https://n9e.github.io/download">ダウンロード</a> ·
+  <a href="https://n9e.io/docs">ドキュメント</a> ·
+  <a href="https://n9e.io/download">ダウンロード</a> ·
   <a href="https://github.com/ccfos/nightingale/releases">リリース</a> ·
   <a href="#コミュニティ">コミュニティ</a>
 </p>
@@ -42,6 +44,8 @@ Nightingale は、アラートルール、イベント処理、通知のルー�
 - **アラートに何が起きたかを把握できます。** ルールの評価記録、過去のイベント、通知の結果を確認して、クエリから配信までを追跡できます。
 
 ## クイックスタート
+
+インストール前に動作中の環境を試したい場合は、**[公開ライブデモ](https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=quickstart-ja)**を開いてください。稼働中のホスト、発火中のアラート、PromQL・ログ検索、内蔵 AI アシスタントをログイン不要ですぐに体験できます。
 
 Git と Docker Compose がインストールされていれば、同梱の評価用スタックを起動できます。
 
@@ -164,7 +168,7 @@ cp mcp.json ~/.cursor/plugins/local/nightingale/
 
 本番環境では、リリースを固定し、認証情報と TLS を設定し、メタデータのデータベースをバックアップし、ルールの評価と通知の失敗を監視してください。複数の Nightingale インスタンスは、メタデータのデータベースと Redis を共有します。複数インスタンスのデプロイには、外部の時系列ストレージを使ってください。組み込みの TSDB は、1 つのインスタンスのローカルディスクにデータを保存します。
 
-詳しいガイダンスとサポート対象のバージョンについては、[ドキュメント](https://n9e.github.io/docs)、[インストールガイド](https://n9e.github.io/docs/install/overview)、[リリースノート](https://github.com/ccfos/nightingale/releases)、[セキュリティポリシー](SECURITY.md)をご覧ください。
+詳しいガイダンスとサポート対象のバージョンについては、[ドキュメント](https://n9e.io/docs)、[インストールガイド](https://n9e.io/docs/install/overview)、[リリースノート](https://github.com/ccfos/nightingale/releases)、[セキュリティポリシー](SECURITY.md)をご覧ください。
 
 ## FAQ
 

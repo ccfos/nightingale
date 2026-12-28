@@ -195,6 +195,6 @@ func TestBuildHallucinationStamp_HandlesEmptyHitsInChinese(t *testing.T) {
 	stamp := BuildHallucinationStamp("zh_CN", nil)
 
 	require.Contains(t, stamp, "后置校验提示")
-	require.Contains(t, stamp, "https://n9e.github.io/zh/docs")
+	require.Contains(t, stamp, "https://n9e.io/zh/docs")
 	require.NotContains(t, stamp, "`")
 }

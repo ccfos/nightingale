@@ -273,21 +273,32 @@ func TestShowDatabases_FiltersMetadataThroughHook(t *testing.T) {
 }
 
 func TestShowTables_UsesFirstDatabaseAndFiltersMetadata(t *testing.T) {
-	var database string
-	fake := &queryRound6Datasource{tables: func(_ context.Context, db string) ([]string, error) {
-		database = db
-		return []string{"visible", "hidden"}, nil
-	}}
-	putRound6Datasource(t, "iotdb", 660001, fake)
-	withMetaHook(t, func(_ *gin.Context, _ *models.QueryParam, got []string) ([]string, error) { return got[:1], nil })
-	rt := &Router{}
-
-	w := identityRequest(t, rt, rt.ShowTables, models.QueryParam{
-		Cate: "iotdb", DatasourceId: 660001, Queries: []interface{}{"app", "ignored"},
-	}, "0", nil)
-
-	require.Equal(t, "app", database)
-	require.JSONEq(t, `{"dat":["visible"],"err":"","request_id":""}`, w.Body.String())
+	for _, tc := range []struct {
+		cachedCate, requestCate, input, want string
+	}{
+		{"iotdb", "iotdb", " app ", " app "},
+		{models.DORIS, " doris.logging ", "\u3000app\u3000", "app"},
+	} {
+		t.Run(tc.cachedCate, func(t *testing.T) {
+			var database string
+			fake := &queryRound6Datasource{tables: func(_ context.Context, db string) ([]string, error) {
+				database = db
+				return []string{"visible", "hidden"}, nil
+			}}
+			putRound6Datasource(t, tc.cachedCate, 660001, fake)
+			withMetaHook(t, func(_ *gin.Context, req *models.QueryParam, got []string) ([]string, error) {
+				require.Equal(t, tc.cachedCate, req.Cate)
+				require.Equal(t, tc.want, req.Queries[0])
+				return got[:1], nil
+			})
+			rt := &Router{}
+			w := identityRequest(t, rt, rt.ShowTables, models.QueryParam{
+				Cate: tc.requestCate, DatasourceId: 660001, Queries: []interface{}{tc.input, "ignored"},
+			}, "0", nil)
+			require.Equal(t, tc.want, database)
+			require.JSONEq(t, `{"dat":["visible"],"err":"","request_id":""}`, w.Body.String())
+		})
+	}
 }
 
 func TestShowTables_RejectsInvalidDatabaseWithoutQuerying(t *testing.T) {
@@ -313,6 +324,30 @@ func TestShowTables_RejectsInvalidDatabaseWithoutQuerying(t *testing.T) {
 			require.Zero(t, calls)
 		})
 	}
+}
+
+func TestShowTables_ChecksDorisPermissionBeforeQuery(t *testing.T) {
+	const dsID = int64(660001)
+	viewer := &models.User{Id: 42, Username: "viewer"}
+	var queries []string
+	putRound6Datasource(t, models.DORIS, dsID, &queryRound6Datasource{tables: func(_ context.Context, database string) ([]string, error) {
+		queries = append(queries, database)
+		return []string{"events"}, nil
+	}})
+	rt := &Router{DorisShowTablesAllowed: func(c *gin.Context, id int64, database string) bool {
+		require.Equal(t, dsID, id)
+		require.Same(t, viewer, c.MustGet("user"))
+		return database == "app"
+	}}
+	req := models.QueryParam{Cate: " doris.logging ", DatasourceId: dsID, Queries: []interface{}{"\u3000secret\u3000"}}
+	w := identityRequest(t, rt, rt.ShowTables, req, "0", viewer)
+	require.Equal(t, http.StatusForbidden, w.Code)
+	require.Empty(t, queries)
+
+	req.Queries[0] = " app "
+	w = identityRequest(t, rt, rt.ShowTables, req, "0", viewer)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, []string{"app"}, queries)
 }
 
 func TestDatasourceMetadata_RejectsHookDeniedResults(t *testing.T) {

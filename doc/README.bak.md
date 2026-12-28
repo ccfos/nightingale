@@ -5,7 +5,7 @@
 
 <p align="center">
 <img alt="GitHub latest release" src="https://img.shields.io/github/v/release/ccfos/nightingale"/>
-<a href="https://n9e.github.io">
+<a href="https://n9e.io">
   <img alt="Docs" src="https://img.shields.io/badge/docs-get%20started-brightgreen"/></a>
 <a href="https://hub.docker.com/u/flashcatcloud">
   <img alt="Docker pulls" src="https://img.shields.io/docker/pulls/flashcatcloud/nightingale"/></a>
@@ -68,7 +68,7 @@
 
 ## Documentation
 
-[English Doc](https://n9e.github.io/) |  [Chinese Doc](https://flashcat.cloud/docs/)
+[English Doc](https://n9e.io/) |  [Chinese Doc](https://flashcat.cloud/docs/)
 
 ## Product Walkthrough
 
@@ -117,7 +117,7 @@ If a single-node time-series database (such as Prometheus) becomes a performance
 An open-source project only stays alive through an open governance structure and a steady stream of developers and users taking part. We are committed to building an open, neutral governance structure that brings in more developers from companies, universities, and elsewhere who are interested in and enthusiastic about cloud-native monitoring, so we can grow a vibrant Nightingale open-source community together. For the *Nightingale Open Source Project and Community Governance (Draft)*, see [COMMUNITY GOVERNANCE](./doc/community-governance.md).
 
 **We welcome you to take part in the Nightingale open-source project and community in any way you like, including but not limited to**:
-- Extending and improving the documentation => [n9e.github.io](https://n9e.github.io/)
+- Extending and improving the documentation => [n9e.io](https://n9e.io/)
 - Sharing your best practices and experience using Nightingale => [Shared articles](https://flashcat.cloud/docs/content/flashcat-monitor/nightingale/share/)
 - Submitting product suggestions => [GitHub issue](https://github.com/ccfos/nightingale/issues/new?assignees=&labels=kind%2Ffeature&template=enhancement.md)
 - Submitting code to make Nightingale faster, more stable, and easier to use => [GitHub pull request](https://github.com/ccfos/nightingale/pulls)

@@ -113,6 +113,8 @@ func (rt *Router) Config(r *gin.Engine) {
 		return
 	}
 
+	go pstat.CounterSampleReceivedByIdent.Run(rt.Pushgw.IdentStatsThreshold)
+
 	r.Use(stat())
 	// datadog url: http://n9e-pushgw.foo.com/datadog
 	// use apiKey not basic auth

@@ -170,8 +170,8 @@ func TestSearchN9eDocsUnavailable(t *testing.T) {
 func TestSearchN9eDocsDedupsLanguages(t *testing.T) {
 	// 同一页的中英两份都命中时只返回得分高的一份；integrations 条目没有 pageKey，不参与去重
 	setDocIndexForTest([]docEntry{
-		{Title: "Metric rules", Permalink: "https://n9e.github.io/docs/alerting/metric-rules", Description: "PromQL threshold", Contents: "promql", pageKey: "docs/alerting/metric-rules"},
-		{Title: "指标规则 PromQL", Permalink: "https://n9e.github.io/zh/docs/alerting/metric-rules", Description: "PromQL 阈值", Contents: "promql", pageKey: "docs/alerting/metric-rules"},
+		{Title: "Metric rules", Permalink: "https://n9e.io/docs/alerting/metric-rules", Description: "PromQL threshold", Contents: "promql", pageKey: "docs/alerting/metric-rules"},
+		{Title: "指标规则 PromQL", Permalink: "https://n9e.io/zh/docs/alerting/metric-rules", Description: "PromQL 阈值", Contents: "promql", pageKey: "docs/alerting/metric-rules"},
 		{Title: "[integration-doc] PromQL", Permalink: "https://example/i1", Contents: "promql"},
 		{Title: "[integration-doc] PromQL 2", Permalink: "https://example/i2", Contents: "promql"},
 	})
@@ -194,7 +194,7 @@ func TestSearchN9eDocsDedupsLanguages(t *testing.T) {
 		got = append(got, it.Permalink)
 	}
 	want := []string{
-		"https://n9e.github.io/zh/docs/alerting/metric-rules", // title 也命中, 分更高
+		"https://n9e.io/zh/docs/alerting/metric-rules", // title 也命中, 分更高
 		"https://example/i1",
 		"https://example/i2",
 	}
@@ -216,7 +216,7 @@ func TestParseDocPage(t *testing.T) {
 	if e.Description != "Metric rules put the threshold inside the PromQL expression." {
 		t.Errorf("description = %q", e.Description)
 	}
-	if e.Permalink != "https://n9e.github.io/docs/alerting/metric-rules" {
+	if e.Permalink != "https://n9e.io/docs/alerting/metric-rules" {
 		t.Errorf("permalink = %q", e.Permalink)
 	}
 	if e.pageKey != "docs/alerting/metric-rules" {
@@ -230,12 +230,12 @@ func TestParseDocPage(t *testing.T) {
 	}
 
 	zh, ok := parseDocPage("zh/docs/alerting/metric-rules.md", "# 指标规则\n\n指标规则把阈值写在 PromQL 里。\n\n正文")
-	if !ok || zh.Permalink != "https://n9e.github.io/zh/docs/alerting/metric-rules" || zh.pageKey != "docs/alerting/metric-rules" {
+	if !ok || zh.Permalink != "https://n9e.io/zh/docs/alerting/metric-rules" || zh.pageKey != "docs/alerting/metric-rules" {
 		t.Errorf("zh page = %+v, ok=%v", zh, ok)
 	}
 
 	// 分类页标题上面有面包屑
-	cat, _ := parseDocPage("docs/concepts.md", "* [](https://n9e.github.io/index.md)\n* Architecture and concepts\n\n# Architecture and concepts\n\nThe mental model.\n\n## [System architecture](x)")
+	cat, _ := parseDocPage("docs/concepts.md", "* [](https://n9e.io/index.md)\n* Architecture and concepts\n\n# Architecture and concepts\n\nThe mental model.\n\n## [System architecture](x)")
 	if cat.Title != "Architecture and concepts" || cat.Description != "The mental model." || strings.Contains(cat.Contents, "index.md") {
 		t.Errorf("breadcrumb not stripped: %+v", cat)
 	}
@@ -244,9 +244,9 @@ func TestParseDocPage(t *testing.T) {
 		t.Errorf("non-breadcrumb list changed: %q", got)
 	}
 
-	// 站内 .md 链接改回 HTML 页地址，锚点保留
-	link, _ := parseDocPage("docs/x.md", "# X\n\nAbout.\n\nSee [A](https://n9e.github.io/docs/a.md) and [B](https://n9e.github.io/zh/docs/b.md#sec), not [C](https://example.com/c.md).")
-	if want := "See [A](https://n9e.github.io/docs/a) and [B](https://n9e.github.io/zh/docs/b#sec), not [C](https://example.com/c.md)."; link.Contents != want {
+	// 站内 .md 链接（新域名与历史 n9e.github.io 归档）统一改回 n9e.io HTML 页地址，锚点保留
+	link, _ := parseDocPage("docs/x.md", "# X\n\nAbout.\n\nSee [A](https://n9e.io/docs/a.md) and [B](https://n9e.github.io/zh/docs/b.md#sec), not [C](https://example.com/c.md).")
+	if want := "See [A](https://n9e.io/docs/a) and [B](https://n9e.io/zh/docs/b#sec), not [C](https://example.com/c.md)."; link.Contents != want {
 		t.Errorf("links = %q, want %q", link.Contents, want)
 	}
 
@@ -257,7 +257,7 @@ func TestParseDocPage(t *testing.T) {
 	}
 
 	// 站点根页 docs.md -> /docs；docs/ 以外的路径（如集成页）不收
-	if root, ok := parseDocPage("docs.md", "# Docs\n\nAll docs."); !ok || root.Permalink != "https://n9e.github.io/docs" {
+	if root, ok := parseDocPage("docs.md", "# Docs\n\nAll docs."); !ok || root.Permalink != "https://n9e.io/docs" {
 		t.Errorf("root page = %+v, ok=%v", root, ok)
 	}
 	if _, ok := parseDocPage("integrations/Linux.md", "# Linux"); ok {
@@ -290,7 +290,7 @@ func TestParseDocsTarball(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("want 2 entries, got %d: %+v", len(entries), entries)
 	}
-	if entries[0].Permalink != "https://n9e.github.io/docs/a" || entries[1].Permalink != "https://n9e.github.io/zh/docs/a" {
+	if entries[0].Permalink != "https://n9e.io/docs/a" || entries[1].Permalink != "https://n9e.io/zh/docs/a" {
 		t.Errorf("permalinks = %q, %q", entries[0].Permalink, entries[1].Permalink)
 	}
 }

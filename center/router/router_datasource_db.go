@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/ccfos/nightingale/v6/dscache"
 	"github.com/ccfos/nightingale/v6/dskit/types"
@@ -63,6 +64,7 @@ func (rt *Router) ShowTables(c *gin.Context) {
 	var f models.QueryParam
 	ginx.BindJSON(c, &f)
 
+	f.Cate = NormalizeLogQueryCate(f.Cate)
 	plug, exists := dscache.DsCache.Get(f.Cate, f.DatasourceId)
 	if !exists {
 		logx.Warningf(c.Request.Context(), "cluster:%d not exists", f.DatasourceId)
@@ -87,6 +89,16 @@ func (rt *Router) ShowTables(c *gin.Context) {
 		ginx.NewRender(c).Data(make([]string, 0), nil)
 		return
 	}
+	if f.Cate == models.DORIS {
+		database = strings.TrimSpace(database)
+		if database == "" {
+			ginx.Bomb(http.StatusOK, "database is required")
+		}
+		if rt.DorisShowTablesAllowed != nil && !rt.DorisShowTablesAllowed(c, f.DatasourceId, database) {
+			ginx.Bomb(http.StatusForbidden, "no permission")
+		}
+		f.Queries[0] = database
+	}
 
 	tables, err := shower.ShowTables(c.Request.Context(), database)
 	if err != nil {
@@ -106,6 +118,7 @@ func (rt *Router) DescribeTable(c *gin.Context) {
 	var f models.QueryParam
 	ginx.BindJSON(c, &f)
 
+	f.Cate = NormalizeLogQueryCate(f.Cate)
 	plug, exists := dscache.DsCache.Get(f.Cate, f.DatasourceId)
 	if !exists {
 		logx.Warningf(c.Request.Context(), "cluster:%d not exists", f.DatasourceId)

@@ -206,7 +206,7 @@ func (rt *Router) openTSDBPut(c *gin.Context) {
 				rt.AppendLabels(pt, target, rt.BusiGroupCache)
 			}
 
-			pstat.CounterSampleReceivedByIdent.WithLabelValues(host).Inc()
+			pstat.CounterSampleReceivedByIdent.Inc(host)
 		}
 
 		err = rt.ForwardToQueue(c.ClientIP(), queueid, pt)

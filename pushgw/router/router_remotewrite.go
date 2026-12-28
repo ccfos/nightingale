@@ -174,7 +174,7 @@ func (rt *Router) remoteWrite(c *gin.Context) {
 				rt.AppendLabels(&req.Timeseries[i], target, rt.BusiGroupCache)
 			}
 
-			pstat.CounterSampleReceivedByIdent.WithLabelValues(ident).Inc()
+			pstat.CounterSampleReceivedByIdent.Inc(ident)
 		}
 
 		if rt.Pushgw.GetHeartbeatFromMetric && insertTarget {

@@ -22,6 +22,12 @@ type CallContext struct {
 	// flag is set the query must additionally pass sqlbase.ValidateReadOnly.
 	// Leaving it false keeps the existing behaviour byte for byte.
 	EnforceReadOnly bool
+
+	// UseSystemUser routes SQL datasources that support a dedicated system
+	// account (such as Doris doris.user_write) to the system connection pool.
+	// Set by background schedulers and pipelines (alert_rule, recording_rule, etc.)
+	// so interactive user queries cannot starve background evaluation.
+	UseSystemUser bool
 }
 
 // ReadOnlyEnforced reports whether ctx carries a call context demanding the
@@ -30,6 +36,13 @@ type CallContext struct {
 func ReadOnlyEnforced(ctx context.Context) bool {
 	cc, ok := CallContextFromCtx(ctx)
 	return ok && cc.EnforceReadOnly
+}
+
+// UseSystemUser reports whether ctx carries a call context requesting the
+// datasource's system account.
+func UseSystemUser(ctx context.Context) bool {
+	cc, ok := CallContextFromCtx(ctx)
+	return ok && cc.UseSystemUser
 }
 
 type callCtxKey struct{}

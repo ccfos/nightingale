@@ -410,12 +410,7 @@ func LdapLogin(ctx *ctx.Context, username, pass string, defaultRoles []string, d
 		}
 
 		if len(roleTeamMapping.Teams) == 0 {
-			for _, gid := range defaultTeams {
-				err = models.UserGroupMemberAdd(ctx, gid, user.Id)
-				if err != nil {
-					logger.Errorf("user:%v gid:%d UserGroupMemberAdd: %s", user, gid, err)
-				}
-			}
+			roleTeamMapping.Teams = defaultTeams
 		}
 
 		if err = models.UserGroupMemberSync(ctx, roleTeamMapping.Teams, user.Id, false); err != nil {

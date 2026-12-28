@@ -30,6 +30,7 @@ type Center struct {
 	MigrateBusiGroupLabel bool
 	RSA                   httpx.RSAConfig
 	AIAgent               AIAgent
+	TestFire              TestFire
 
 	// Sandbox isolates execution of user-uploaded Skill Python/Bash scripts
 	// (pkg/sandbox). Fail-open: non-Linux / insufficient kernel capabilities
@@ -67,6 +68,15 @@ type AIAgent struct {
 	// of this flag. Defaults to false (builtins are shown); the plus
 	// distribution sets it true to keep the list page to user-authored skills.
 	HideBuiltinSkills bool `toml:"HideBuiltinSkills"`
+}
+
+// TestFire configures the alert rule "test fire" API.
+type TestFire struct {
+	// MinInterval is the minimum interval between two test fires by the same
+	// user in the same busi group, e.g. "1s". It is counted per center
+	// instance, so N instances behind a load balancer allow up to N fires per
+	// interval. A value <= 0 falls back to 1s.
+	MinInterval time.Duration `toml:"MinInterval"`
 }
 
 type Plugin struct {

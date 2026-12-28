@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=badge-en"><img alt="Try the Nightingale live demo" src="https://img.shields.io/badge/Live%20Demo-play.n9e.io-6C53FF" /></a>
   <a href="https://github.com/ccfos/nightingale/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/ccfos/nightingale" /></a>
   <a href="https://pkg.go.dev/github.com/ccfos/nightingale/v6"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/ccfos/nightingale/v6.svg" /></a>
   <a href="https://coveralls.io/github/ccfos/nightingale?branch=main"><img alt="Coverage status" src="https://coveralls.io/repos/github/ccfos/nightingale/badge.svg?branch=main" /></a>
@@ -20,9 +21,10 @@
 </p>
 
 <p align="center">
+  <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=en">Live demo</a> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="https://n9e.github.io/docs">Documentation</a> ·
-  <a href="https://n9e.github.io/download">Download</a> ·
+  <a href="https://n9e.io/docs">Documentation</a> ·
+  <a href="https://n9e.io/download">Download</a> ·
   <a href="https://github.com/ccfos/nightingale/releases">Releases</a> ·
   <a href="#community">Community</a>
 </p>
@@ -35,15 +37,26 @@ Nightingale brings alert rules, event processing, and notification routing into 
 
 ![Nightingale queries Prometheus, VictoriaMetrics, Elasticsearch, Loki, ClickHouse, and PostgreSQL, evaluates alert rules, processes events, and routes notifications to Flashduty, Slack, PagerDuty, Discord, Email, Telegram, and Jira. The engine includes an AI agent and MCP server.](doc/img/readme/architecture-overseas.svg)
 
+For multiple sites, manage rules centrally and run `n9e-edge` next to each Prometheus. During a network partition, a running edge keeps evaluating its last synced rules and can notify receivers it can still reach. See the [multi-site deployment guide](https://n9e.io/docs/install/edge?utm_source=github.com&utm_medium=referral&utm_campaign=edge_partition&utm_content=readme_en_guide) and the [two-site partition test with query logs and webhook receipts](https://n9e.io/blog/prometheus-edge-network-partition?utm_source=github.com&utm_medium=referral&utm_campaign=edge_partition&utm_content=readme_en_lab).
+
 ## Why Nightingale?
 
 - **Give teams ownership of their alerts.** Organize rules into business groups, assign team permissions, and manage rules and notification settings through the UI and API.
 - **Bring scattered alerting into one place.** Evaluate rules against metrics, logs, and SQL data sources while keeping your existing collectors, storage, and Grafana dashboards.
 - **Understand what happened to an alert.** Inspect rule evaluation records, historical events, and notification results to trace a query through to delivery.
 
+Try these two experiments with Docker Compose. Each includes the configuration and logs from two runs. All notifications stay on the local test network.
+
+- [Manage Prometheus alerts with team-level permissions](https://n9e.io/docs/migration/from-zabbix?utm_source=github.com&utm_medium=referral&utm_campaign=prometheus_labs&utm_content=readme_en_teams#lab). Two teams import the same rule. Each can update its own copy. Both attempts to disable the other team’s rule return HTTP 403.
+- [Manage one alert rule across multiple Kubernetes clusters](https://n9e.io/blog/prometheus-alert-rules-multiple-clusters?utm_source=github.com&utm_medium=referral&utm_campaign=prometheus_labs&utm_content=readme_en_clusters#results). Two Prometheus servers scrape simulated Kubernetes metrics. Change one threshold, verify which clusters fire, then roll it back. Each data source is evaluated independently.
+
 ## Quick start
 
-With Git and Docker Compose installed, start the included evaluation stack:
+Want to explore a running instance before installing anything? Open the **[public live demo](https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=quickstart-en)** — pre-loaded with live hosts, firing alerts, PromQL and log queries, and the built-in AI assistant (no sign-in required).
+
+Prefer to edit and test rules locally? Start the [Docker Compose playground](docker/compose-playground/README.md) with four dashboards, sample metrics and logs, firing alerts, and a local Slack-compatible inbox.
+
+For a clean stack with Git and Docker Compose, run:
 
 ```bash
 git clone https://github.com/ccfos/nightingale.git
@@ -201,7 +214,7 @@ Manage alert rules by data source and business group:
 
 For production, pin a release, configure credentials and TLS, back up the metadata database, and monitor rule evaluation and notification failures. Multiple Nightingale instances share a metadata database and Redis; use external time-series storage for a multi-instance deployment. The embedded TSDB stores data on one instance's local disk.
 
-See the [documentation](https://n9e.github.io/docs), the [installation guide](https://n9e.github.io/docs/install/overview), [release notes](https://github.com/ccfos/nightingale/releases), and [security policy](SECURITY.md) for further guidance and supported versions.
+See the [documentation](https://n9e.io/docs), the [installation guide](https://n9e.io/docs/install/overview), [release notes](https://github.com/ccfos/nightingale/releases), and [security policy](SECURITY.md) for further guidance and supported versions.
 
 ## FAQ
 

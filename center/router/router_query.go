@@ -208,10 +208,12 @@ func (rt *Router) QueryLogBatch(c *gin.Context) {
 	anonymousAccess := rt.Center.AnonymousAccess.PromQuerier
 	// 分享 token 请求：本接口每条 query 自带数据源 id，需逐条校验板内归属
 	dsIds := make([]int64, 0, len(f.Queries))
+	lookupCates := make([]string, len(f.Queries))
 	hasDoris := false
 	for i := range f.Queries {
 		dsIds = append(dsIds, f.Queries[i].Did)
-		hasDoris = hasDoris || f.Queries[i].DsCate == "doris"
+		lookupCates[i] = NormalizeLogQueryCate(f.Queries[i].DsCate)
+		hasDoris = hasDoris || lookupCates[i] == "doris"
 	}
 	if rt.boardTokenQueryContext(c, dsIds...) {
 		anonymousAccess = true
@@ -219,17 +221,19 @@ func (rt *Router) QueryLogBatch(c *gin.Context) {
 
 	if hasDoris {
 		StreamLogQueryBatch(c, f.Queries, LogQueryBatchStreamOptions{
-			Concurrent: true,
+			Concurrent:  true,
+			LookupCates: lookupCates,
 			Prepare: func(i int) (datasource.Datasource, error) {
 				q := f.Queries[i]
-				if !anonymousAccess && !CheckDsPerm(c, q.Did, q.DsCate, q) {
+				lookupCate := lookupCates[i]
+				if !anonymousAccess && !CheckDsPerm(c, q.Did, lookupCate, q) {
 					return nil, fmt.Errorf("err:forbidden")
 				}
-				plug, exists := dscache.DsCache.Get(q.DsCate, q.Did)
+				plug, exists := dscache.DsCache.Get(lookupCate, q.Did)
 				if !exists {
 					return nil, fmt.Errorf("err:cluster not exists")
 				}
-				if err := eval.ExecuteQueryTemplate(q.DsCate, q.Query, nil); err != nil {
+				if err := eval.ExecuteQueryTemplate(lookupCate, q.Query, nil); err != nil {
 					return nil, fmt.Errorf("err:query template execute error: %v", err)
 				}
 				return plug, nil

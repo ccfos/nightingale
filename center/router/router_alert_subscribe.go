@@ -253,6 +253,18 @@ func (rt *Router) alertSubscribePut(c *gin.Context) {
 	var fs []models.AlertSubscribe
 	ginx.BindJSON(c, &fs)
 
+	// Check the busi group stored in the DB, group_id in the body is up to the caller.
+	bgids := make([]int64, 0, len(fs))
+	for i := 0; i < len(fs); i++ {
+		sub, err := models.AlertSubscribeGet(rt.Ctx, "id=?", fs[i].Id)
+		ginx.Dangerous(err)
+
+		if sub != nil {
+			bgids = append(bgids, sub.GroupId)
+		}
+	}
+	rt.bgrwChecks(c, bgids)
+
 	timestamp := time.Now().Unix()
 	username := c.MustGet("username").(string)
 	for i := 0; i < len(fs); i++ {
@@ -299,7 +311,8 @@ func (rt *Router) alertSubscribeDel(c *gin.Context) {
 	ginx.BindJSON(c, &f)
 	f.Verify()
 
-	ginx.NewRender(c).Message(models.AlertSubscribeDel(rt.Ctx, f.Ids))
+	// param(busiGroupId) for protect
+	ginx.NewRender(c).Message(models.AlertSubscribeDel(rt.Ctx, f.Ids, ginx.UrlParamInt64(c, "id")))
 }
 
 func (rt *Router) alertSubscribeGetsByService(c *gin.Context) {
