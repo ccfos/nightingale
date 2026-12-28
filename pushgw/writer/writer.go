@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -226,7 +227,15 @@ func (w WriterType) Write(key string, items []prompb.TimeSeries, headers ...map[
 }
 
 func (w WriterType) Post(req []byte, headers ...map[string]string) error {
+	_, err := w.post(req, headers...)
+	return err
+}
+
+// post tries the addresses of the writer in turn. A 4xx response is not an error, because
+// sending the same data again would not help; its status code is returned instead.
+func (w WriterType) post(req []byte, headers ...map[string]string) (int, error) {
 	urls := strings.Split(w.Opts.Url, ",")
+	var rejected int
 	var err error
 	var newRequestErr error
 	var httpReq *http.Request
@@ -270,6 +279,7 @@ func (w WriterType) Post(req []byte, headers ...map[string]string) error {
 		}
 
 		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+			rejected = resp.StatusCode
 			// 解码并解析 req 以便打印指标信息
 			decoded, decodeErr := snappy.Decode(nil, req)
 			metricsInfo := "failed to decode request"
@@ -303,11 +313,10 @@ func (w WriterType) Post(req []byte, headers ...map[string]string) error {
 			continue
 		}
 
-		err = nil
-		break
+		return 0, nil
 	}
 
-	return err
+	return rejected, err
 }
 
 type WritersType struct {
@@ -323,6 +332,8 @@ type WritersType struct {
 	// （QueueNumber，默认 NumCPU）缩放；故障时每个在途 goroutine 持有 ~1MB 缓冲直到重试
 	// 结束，该值同时是故障 backend 的内存堆积上限，配太大（如上万）会有 OOM 风险
 	pushConcurrencyLimit int64
+	nextQueue            atomic.Uint64
+	engine               *blockEngine // nil unless WriterOpt.Engine is "block"
 	sync.RWMutex
 }
 
@@ -374,6 +385,11 @@ func NewWriters(pushgwConfig pconf.Pushgw) *WritersType {
 	}
 
 	writers.Init()
+
+	if pushgwConfig.WriterOpt.Engine == pconf.EngineBlock {
+		writers.engine = newBlockEngine(pushgwConfig, writers.backends)
+		return writers
+	}
 
 	go writers.SetAllQueueLen()
 	go writers.CleanExpQueue()
@@ -437,11 +453,61 @@ func (ws *WritersType) cleanExpiredQueues(now int64) {
 }
 
 func (ws *WritersType) PushSample(queueid string, v interface{}) error {
+	if ws.engine != nil {
+		ts, ok := v.(prompb.TimeSeries)
+		if !ok {
+			return fmt.Errorf("unexpected sample type: %T", v)
+		}
+		return ws.engine.push([]prompb.TimeSeries{ts})
+	}
+
+	ws.pushToQueue(queueid, []interface{}{v})
+	return nil
+}
+
+// PushBatch queues the series of one request. The caller must not use them afterwards.
+func (ws *WritersType) PushBatch(series []prompb.TimeSeries) error {
+	if ws.engine != nil {
+		return ws.engine.push(series)
+	}
+
+	if len(series) == 0 {
+		return nil
+	}
+
+	items := make([]interface{}, len(series))
+	for i := range series {
+		items[i] = series[i]
+	}
+
+	queueid := ws.nextQueue.Add(1) % uint64(ws.pushgw.WriterOpt.QueueNumber)
+	ws.pushToQueue(strconv.FormatUint(queueid, 10), items)
+	return nil
+}
+
+// OverLimit returns an error if new samples have to be rejected because too many are queued.
+// It logs and counts the rejection. The error is meant to be sent to the client.
+func (ws *WritersType) OverLimit() error {
+	if ws.engine != nil {
+		return ws.engine.overLimit()
+	}
+
+	curLen := ws.AllQueueLen.Load().(int64)
+	if curLen > ws.pushgw.WriterOpt.AllQueueMaxSize {
+		pstat.CounterPushQueueOverLimitTotal.Inc()
+		err := fmt.Errorf("write queue full, metric count over limit: %d", curLen)
+		logger.Warning(err)
+		return err
+	}
+	return nil
+}
+
+func (ws *WritersType) pushToQueue(queueid string, items []interface{}) {
 	ws.RLock()
 	queue := ws.queues[queueid]
 	var succ bool
 	if queue != nil {
-		succ = queue.push(v)
+		succ = queue.push(items)
 		ws.RUnlock()
 	} else {
 		ws.RUnlock()
@@ -456,20 +522,18 @@ func (ws *WritersType) PushSample(queueid string, v interface{}) error {
 			go ws.ReportQueueStats(queueid, queue)
 			go ws.StartConsumer(queue)
 		}
-		succ = queue.push(v)
+		succ = queue.push(items)
 		ws.Unlock()
 	}
 	if !succ {
-		logger.Warningf("Write channel(%s) full, current channel size: %d, item: %+v", queueid, queue.list.Len(), v)
-		pstat.CounterPushQueueErrorTotal.WithLabelValues(queueid).Inc()
+		logger.Warningf("Write channel(%s) full, current channel size: %d, dropped: %d, first item: %+v", queueid, queue.list.Len(), len(items), items[0])
+		pstat.CounterPushQueueErrorTotal.WithLabelValues(queueid).Add(float64(len(items)))
 	}
-
-	return nil
 }
 
-func (queue *IdentQueue) push(v interface{}) bool {
+func (queue *IdentQueue) push(items []interface{}) bool {
 	queue.ts.Store(time.Now().Unix())
-	return queue.list.PushFront(v)
+	return queue.list.PushFrontBatch(items)
 }
 
 type Writer interface {
