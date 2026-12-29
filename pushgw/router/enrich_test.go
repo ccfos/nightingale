@@ -34,3 +34,18 @@ func TestAppendLabels_BusiGroupTagIsNotDuplicated(t *testing.T) {
 
 	require.Equal(t, []prompb.Label{{Name: "ident", Value: "host"}, {Name: "busigroup", Value: "group"}}, pt.Labels)
 }
+
+func TestDuplicateLabels_TheLastOneCounts(t *testing.T) {
+	rt := &Router{Pushgw: pconf.Pushgw{LabelRewrite: true, BusiGroupLabelKey: "busigroup", DropSample: []map[string]string{{"env": "b"}}}}
+	rt.initDropSampleFilters()
+
+	item := DatadogMetric{Metric: "m", Host: "host", Tags: []string{"env:a", "env:b"}}
+	pt, _, err := item.ToProm()
+	require.NoError(t, err)
+	require.True(t, rt.DropSample(pt))
+
+	rt.AppendLabels(pt, &models.Target{TagsMap: map[string]string{"env": "target"}}, nil)
+	require.Equal(t, []prompb.Label{
+		{Name: "__name__", Value: "m"}, {Name: "env", Value: "a"}, {Name: "env", Value: "target"}, {Name: "ident", Value: "host"},
+	}, pt.Labels)
+}

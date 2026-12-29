@@ -4,7 +4,7 @@ import (
 	"crypto/md5"
 	"fmt"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/ccfos/nightingale/v6/pushgw/pconf"
@@ -96,36 +96,41 @@ func (l *LabelBuilder) labels() []prompb.Label {
 		})
 	}
 
-	sort.Slice(ls, func(i, j int) bool {
-		return ls[i].Name > ls[j].Name
-	})
+	sortLabels(ls)
 	return ls
 }
 
-// maxLabelsToScan bounds the quadratic scan of hasDuplicateName, which is only cheaper than
-// building a map for few labels.
-const maxLabelsToScan = 64
-
-// hasDuplicateName reports whether two labels share a name.
-func hasDuplicateName(ls []prompb.Label) bool {
-	for i := range ls {
-		for j := i + 1; j < len(ls); j++ {
-			if ls[i].Name == ls[j].Name {
-				return true
-			}
-		}
-	}
-	return false
+// sortLabels sorts by name, descending. The order must not depend on which actions are
+// configured or change between releases: a VictoriaMetrics cluster picks the storage node by
+// the labels in the order they are sent.
+func sortLabels(ls []prompb.Label) {
+	slices.SortFunc(ls, func(a, b prompb.Label) int { return strings.Compare(b.Name, a.Name) })
 }
 
-// keepLabels returns the labels of a series that passed a filter action. They are returned
-// as is, without building a map and sorting, unless duplicate names have to be merged or
-// there are too many labels to look for them.
+// isCanonical reports whether the labels are in the order of sortLabels, without duplicates.
+func isCanonical(ls []prompb.Label) bool {
+	for i := 1; i < len(ls); i++ {
+		if ls[i-1].Name <= ls[i].Name {
+			return false
+		}
+	}
+	return true
+}
+
+// keepLabels returns the labels of a series that passed a filter action. The result is the
+// same as rebuilding them with LabelBuilder, but the map is only needed to merge duplicates.
+// lset is shared with the other writers and must not be sorted in place.
 func keepLabels(lset []prompb.Label) []prompb.Label {
-	if len(lset) > maxLabelsToScan || hasDuplicateName(lset) {
+	if isCanonical(lset) {
+		return lset
+	}
+	ls := slices.Clone(lset)
+	slices.Reverse(ls) // clients usually report labels in ascending order
+	sortLabels(ls)
+	if !isCanonical(ls) {
 		return newBuilder(lset).labels()
 	}
-	return lset
+	return ls
 }
 
 func sourceValue(lset []prompb.Label, cfg *pconf.RelabelConfig) string {

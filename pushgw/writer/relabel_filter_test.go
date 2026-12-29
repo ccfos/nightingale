@@ -3,7 +3,6 @@ package writer
 import (
 	"math/rand"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -40,14 +39,9 @@ func builderFilter(lset []prompb.Label, cfg *pconf.RelabelConfig) []prompb.Label
 	return newBuilder(lset).labels()
 }
 
-func TestRelabel_FilterActionsKeepTheSameSeriesAsRebuilding(t *testing.T) {
+func TestRelabel_FilterActionsReturnTheSameLabelsAsRebuilding(t *testing.T) {
 	rnd := rand.New(rand.NewSource(1))
 	names := []string{"a", "b", "c", "d"}
-	sorted := func(labels []prompb.Label) []prompb.Label {
-		out := append([]prompb.Label{}, labels...)
-		sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-		return out
-	}
 
 	for i := 0; i < 5000; i++ {
 		labels := make([]prompb.Label, rnd.Intn(6)) // names repeat in some of them
@@ -65,25 +59,16 @@ func TestRelabel_FilterActionsKeepTheSameSeriesAsRebuilding(t *testing.T) {
 
 		want := builderFilter(labels, cfg)
 		got := relabel(labels, cfg)
-		require.Equal(t, sorted(want), sorted(got), "labels %v, config %+v", labels, cfg)
+		require.Equal(t, want, got, "labels %v, config %+v", labels, cfg)
 	}
 }
 
-func TestRelabel_FilterMergesDuplicatesAmongManyLabels(t *testing.T) {
-	var labels []prompb.Label
-	for i := 0; i <= maxLabelsToScan; i++ {
-		labels = append(labels, prompb.Label{Name: "l" + strconv.Itoa(i), Value: "old"})
-	}
-	cfg := &pconf.RelabelConfig{Action: Keep, SourceLabels: model.LabelNames{"l1"}, RegexCompiled: regexp.MustCompile("^old$")}
-	require.ElementsMatch(t, labels, relabel(labels, cfg))
+func TestRelabel_FilterSortsACopy(t *testing.T) {
+	labels := []prompb.Label{{Name: "a", Value: "2"}, {Name: "z", Value: "1"}, {Name: "m", Value: "3"}}
+	reported := append([]prompb.Label{}, labels...)
 
-	got := relabel(append(labels, prompb.Label{Name: "l0", Value: "new"}), cfg)
-	require.Len(t, got, len(labels))
-	require.Equal(t, "new", getValue(got, "l0"))
-}
-
-func TestRelabel_FilterKeepsLabelOrder(t *testing.T) {
-	labels := []prompb.Label{{Name: "z", Value: "1"}, {Name: "a", Value: "2"}, {Name: "m", Value: "3"}}
 	got := relabel(labels, &pconf.RelabelConfig{Action: Keep, SourceLabels: model.LabelNames{"a"}, RegexCompiled: regexp.MustCompile("^2$")})
-	require.Equal(t, labels, got)
+
+	require.Equal(t, []prompb.Label{{Name: "z", Value: "1"}, {Name: "m", Value: "3"}, {Name: "a", Value: "2"}}, got)
+	require.Equal(t, reported, labels) // the other writers send the same slice
 }

@@ -41,8 +41,10 @@ func (rt *Router) buildTargetLabels(target *models.Target, bgCache *memsto.BusiG
 	return tl
 }
 
+// labelIndex returns the last label with the name: Datadog tags may repeat a name, and the
+// last one wins when relabeling merges them.
 func labelIndex(labels []prompb.Label, name string) int {
-	for i := range labels {
+	for i := len(labels) - 1; i >= 0; i-- {
 		if labels[i].Name == name {
 			return i
 		}
