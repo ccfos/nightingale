@@ -200,6 +200,36 @@ func TestTaskTplWrites_CheckGroupOfTemplate(t *testing.T) {
 	}
 }
 
+func TestTaskTplGet_ChecksGroupOfTemplate(t *testing.T) {
+	rt := batchGroupRouter(t)
+	db := rt.Ctx.DB
+	// Hosts are sorted by the primary key ii, which the model does not declare.
+	require.NoError(t, db.Exec("ALTER TABLE task_tpl_host ADD COLUMN ii integer").Error)
+	require.NoError(t, db.Table("task_tpl_host").Create(&models.TaskTplHost{Id: 2, Host: "host-b"}).Error)
+
+	// Read permission on the group of the template is enough.
+	w := batchGroupRequest(t, rt, rt.taskTplGet, nil, "/groups/1/objects/2")
+	var got struct {
+		Tpl   models.TaskTpl `json:"tpl"`
+		Hosts []string       `json:"hosts"`
+	}
+	require.Empty(t, boardOwnerReply(t, w, &got))
+	require.Equal(t, int64(2), got.Tpl.GroupId)
+	require.Equal(t, "echo ok", got.Tpl.Script)
+	require.Equal(t, []string{"host-b"}, got.Hosts)
+
+	// The group in the URL does not give access to templates of another group.
+	require.NoError(t, db.Where("busi_group_id = 2").Delete(&models.BusiGroupMember{}).Error)
+	w = batchGroupRequest(t, rt, rt.taskTplGet, nil, "/groups/1/objects/2")
+	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	require.NotContains(t, w.Body.String(), "echo ok")
+	require.NotContains(t, w.Body.String(), "host-b")
+
+	w = batchGroupRequest(t, rt, rt.taskTplGet, nil, "/groups/1/objects/1")
+	require.Empty(t, boardOwnerReply(t, w, &got))
+	require.Equal(t, int64(1), got.Tpl.GroupId)
+}
+
 func TestBatchFields_RejectOwnershipAndUnknownColumns(t *testing.T) {
 	cases := []struct {
 		table   string
