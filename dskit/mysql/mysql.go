@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -135,8 +136,10 @@ func (m *MySQL) NewConn(ctx context.Context, database string) (*gorm.DB, error) 
 	return db, err
 }
 
+// buildDSN escapes database, so that it only selects a database and is never read
+// as another part of the DSN. The driver unescapes it.
 func buildDSN(shard Shard, database, extraParams string) string {
-	dsn := fmt.Sprintf("%s:%s@tcp(%s)/%s?charset=utf8&parseTime=True", shard.User, shard.Password, shard.Addr, database)
+	dsn := fmt.Sprintf("%s:%s@tcp(%s)/%s?charset=utf8&parseTime=True", shard.User, shard.Password, shard.Addr, url.PathEscape(database))
 	if extraParams != "" {
 		dsn += "&" + extraParams
 	}

@@ -122,8 +122,9 @@ func (p *PostgreSQL) NewConn(ctx context.Context, database string) (*gorm.DB, er
 		}
 	}()
 
-	// Simplified connection logic for PostgreSQL
-	dsn := fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable&TimeZone=Asia/Shanghai", url.QueryEscape(p.Shard.User), url.QueryEscape(p.Shard.Password), p.Shard.Addr, database)
+	// Simplified connection logic for PostgreSQL. database is escaped, so that it only
+	// selects a database and is never read as another part of the URL.
+	dsn := fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable&TimeZone=Asia/Shanghai", url.QueryEscape(p.Shard.User), url.QueryEscape(p.Shard.Password), p.Shard.Addr, url.PathEscape(database))
 
 	db, err = sqlbase.NewDB(
 		ctx,
