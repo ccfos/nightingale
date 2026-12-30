@@ -69,6 +69,7 @@ Out of scope:
 - Vulnerabilities in third-party dependencies that are already publicly known and do not affect Nightingale in practice. Please still let us know if you find one that is exploitable through Nightingale.
 - Issues that require an already-compromised host or administrator account
 - Insecure configurations explicitly documented as unsafe for production (e.g. default credentials not changed after installation)
+- Unauthenticated access to the agent API (metric ingestion and heartbeats, including the host groups they set) when `HTTP.APIForAgent.BasicAuth` is not set. Leaving it unset is intended for trusted internal networks. Set it before exposing the agent API to an untrusted network.
 - Denial of service through high-volume traffic
 
 Vulnerabilities in [Categraf](https://github.com/flashcatcloud/categraf) should be reported to that repository.
