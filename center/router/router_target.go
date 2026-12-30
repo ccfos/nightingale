@@ -876,5 +876,8 @@ func (rt *Router) targetUpdate(c *gin.Context) {
 	var f idents.TargetUpdate
 	ginx.BindJSON(c, &f)
 
+	// Hosts that do not exist yet are registered by this call, only admins pass the check for them.
+	rt.checkTargetPerm(c, f.Lst)
+
 	ginx.NewRender(c).Message(rt.IdentSet.UpdateTargets(f.Lst, f.Now))
 }

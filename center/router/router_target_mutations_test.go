@@ -15,6 +15,8 @@ import (
 	"github.com/ccfos/nightingale/v6/models"
 	"github.com/ccfos/nightingale/v6/pkg/aop"
 	"github.com/ccfos/nightingale/v6/pkg/ctx"
+	"github.com/ccfos/nightingale/v6/pushgw/idents"
+	"github.com/ccfos/nightingale/v6/pushgw/pconf"
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
@@ -521,4 +523,58 @@ func TestTargetStats_FiltersGroupsAndBucketsUtilization(t *testing.T) {
 	require.Equal(t, 1, response.Dat.CPU["-1"])
 	require.Equal(t, 1, response.Dat.Mem["80"])
 	require.Equal(t, map[string]int{"v1": 1, "unknown": 1}, response.Dat.Versions)
+}
+
+func TestTargetUpdate_RequiresPermissionOnEveryHost(t *testing.T) {
+	cases := []struct {
+		name      string
+		username  string
+		operation string
+		body      string
+		status    int
+		created   bool
+	}{
+		{name: "anonymous", body: `{"lst":["host-a"],"now":100}`, status: http.StatusUnauthorized},
+		{name: "no operation", username: "alice", body: `{"lst":["host-a"],"now":100}`, status: http.StatusForbidden},
+		{name: "own host", username: "alice", operation: "/targets/put", body: `{"lst":["host-a"],"now":100}`, status: http.StatusOK},
+		{name: "other group", username: "alice", operation: "/targets/put", body: `{"lst":["host-a","host-b"],"now":100}`, status: http.StatusForbidden},
+		{name: "unknown host", username: "alice", operation: "/targets/put", body: `{"lst":["new"],"now":100}`, status: http.StatusForbidden},
+		{name: "admin registers unknown host", username: "root", body: `{"lst":["new"],"now":100}`, status: http.StatusOK, created: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := targetMutationRouter(t, &models.Target{}, &models.TargetBusiGroup{}, &models.BusiGroup{},
+				&models.BusiGroupMember{}, &models.UserGroupMember{}, &models.User{}, &models.RoleOperation{})
+			seedTargetMutationHosts(t, rt)
+			seedTargetMutationBindings(t, rt)
+			seedTargetMutationMembership(t, rt)
+			require.NoError(t, rt.Ctx.DB.Create(&[]models.User{
+				{Id: 1, Username: "alice", Roles: "Operator"}, {Id: 2, Username: "root", Roles: models.AdminRole},
+			}).Error)
+			if tc.operation != "" {
+				require.NoError(t, rt.Ctx.DB.Create(&models.RoleOperation{RoleName: "Operator", Operation: tc.operation}).Error)
+			}
+			mr := miniredis.RunT(t)
+			client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+			t.Cleanup(func() { require.NoError(t, client.Close()) })
+			rt.IdentSet = idents.New(rt.Ctx, client, pconf.Pushgw{UpdateTargetBatchSize: 10, UpdateTargetRetryCount: 1, UpdateTargetTimeoutMills: 5000})
+			rt.UserCache = &memsto.UserCacheType{}
+			rt.HTTP.A2A.Disable = true
+			rt.HTTP.ProxyAuth.Enable = true
+			rt.HTTP.ProxyAuth.HeaderUserNameKey = "X-Remote-User"
+			engine := mountedRouterEngine(t, rt)
+			req := httptest.NewRequest(http.MethodPost, "/api/n9e/target-update", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Remote-User", tc.username)
+			w := httptest.NewRecorder()
+
+			engine.ServeHTTP(w, req)
+
+			require.Equal(t, tc.status, w.Code, w.Body.String())
+			require.Equal(t, tc.status == http.StatusOK, len(mr.Keys()) > 0, "heartbeat written: %v", mr.Keys())
+			var count int64
+			require.NoError(t, rt.Ctx.DB.Model(&models.Target{}).Where("ident = ?", "new").Count(&count).Error)
+			require.Equal(t, tc.created, count == 1)
+		})
+	}
 }
