@@ -62,7 +62,7 @@ func TestWebhookGets_ReturnsWebhooksOnlyWithSettingsPermission(t *testing.T) {
 				require.Equal(t, "auth-secret", got[0].BasicAuthPass)
 				return
 			}
-			require.Empty(t, got)
+			require.Contains(t, w.Body.String(), `"dat":[]`)
 			require.NotContains(t, w.Body.String(), "secret")
 		})
 	}

@@ -18,7 +18,7 @@ import (
 )
 
 func (rt *Router) webhookGets(c *gin.Context) {
-	var webhooks []models.Webhook
+	webhooks := []models.Webhook{}
 
 	// Webhooks carry credentials in the password, headers and URL. The alert rule form requests
 	// this list for every user, so answer as if none is configured instead of failing the page.
