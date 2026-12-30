@@ -118,7 +118,9 @@ MetricsYamlFile = "./etc/metrics.yaml"
 I18NHeaderKey = "X-Language"
 
 [Center.AnonymousAccess]
-PromQuerier = true
+# true: anyone who can reach this port can query and proxy every datasource without login.
+# To share single dashboards with visitors, use dashboard share links instead.
+PromQuerier = false
 AlertDetail = true
 
 [Pushgw]
