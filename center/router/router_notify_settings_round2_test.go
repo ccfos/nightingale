@@ -36,34 +36,51 @@ func TestWebhookPuts_PersistsHeaderPairsWithoutSending(t *testing.T) {
 	require.Equal(t, saved, got)
 }
 
-func TestWebhookGets_ReturnsWebhooksOnlyWithSettingsPermission(t *testing.T) {
+func TestWebhookGets_ReturnsFullSettingsOnlyWithSettingsPermission(t *testing.T) {
+	const enabledURL = "https://example.invalid/event/push/alert/n9e?integration_key=k"
 	cases := []struct {
-		name    string
-		role    string
-		visible bool
+		name string
+		role string
+		full bool
 	}{
 		{name: "no permission", role: "Guest"},
-		{name: "settings permission", role: "Operator", visible: true},
-		{name: "admin", role: models.AdminRole, visible: true},
+		{name: "settings permission", role: "Operator", full: true},
+		{name: "admin", role: models.AdminRole, full: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rt := identityRouter(t, &models.Configs{}, &models.RoleOperation{})
 			require.NoError(t, rt.Ctx.DB.Create(&models.RoleOperation{RoleName: "Operator", Operation: "/help/notification-settings"}).Error)
 			require.NoError(t, rt.Ctx.DB.Create(&models.Configs{Ckey: models.WEBHOOKKEY,
-				Cval: `[{"enable":true,"url":"https://example.invalid/hook?token=url-secret","basic_auth_pass":"auth-secret","headers":{"X-Key":"header-secret"}}]`}).Error)
+				Cval: `[{"enable":true,"url":"` + enabledURL + `","basic_auth_user":"auth-user","basic_auth_pass":"auth-secret","headers":{"X-Key":"header-secret"}},` +
+					`{"enable":false,"url":"https://example.invalid/disabled"}]`}).Error)
 
 			w := identityRequest(t, rt, rt.webhookGets, nil, "1", &models.User{RolesLst: []string{tc.role}})
 
-			var got []models.Webhook
-			require.Empty(t, identityReply(t, w, &got))
-			if tc.visible {
-				require.Len(t, got, 1)
+			if tc.full {
+				var got []models.Webhook
+				require.Empty(t, identityReply(t, w, &got))
+				require.Len(t, got, 2)
 				require.Equal(t, "auth-secret", got[0].BasicAuthPass)
 				return
 			}
+			var got []map[string]interface{}
+			require.Empty(t, identityReply(t, w, &got))
+			require.Equal(t, []map[string]interface{}{{"enable": true, "url": enabledURL}}, got)
+		})
+	}
+}
+
+func TestWebhookGets_ReturnsEmptyArrayWithoutEnabledWebhooks(t *testing.T) {
+	for name, cval := range map[string]string{"not configured": "", "all disabled": `[{"enable":false,"url":"https://example.invalid/disabled"}]`} {
+		t.Run(name, func(t *testing.T) {
+			rt := identityRouter(t, &models.Configs{}, &models.RoleOperation{})
+			require.NoError(t, rt.Ctx.DB.Create(&models.Configs{Ckey: models.WEBHOOKKEY, Cval: cval}).Error)
+
+			w := identityRequest(t, rt, rt.webhookGets, nil, "1", &models.User{RolesLst: []string{"Guest"}})
+
+			require.Empty(t, identityReply(t, w, nil))
 			require.Contains(t, w.Body.String(), `"dat":[]`)
-			require.NotContains(t, w.Body.String(), "secret")
 		})
 	}
 }
