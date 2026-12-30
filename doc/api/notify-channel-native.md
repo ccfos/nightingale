@@ -118,7 +118,7 @@ Response `dat`:
 
 ### Jira dropdown data (saved channel)
 
-Permission: logged-in user (same as the PagerDuty service list).
+Permission point: `/notification-rules` (same as the PagerDuty service list).
 
 | Endpoint | Response `dat` |
 |---|---|
