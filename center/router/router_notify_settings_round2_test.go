@@ -29,11 +29,60 @@ func TestWebhookPuts_PersistsHeaderPairsWithoutSending(t *testing.T) {
 	require.Equal(t, form[0].HeaderMap, saved[0].HeaderMap)
 	require.Equal(t, form[0].Url, saved[0].Url)
 
-	read := identityRequest(t, rt, rt.webhookGets, nil, "1", nil)
+	read := identityRequest(t, rt, rt.webhookGets, nil, "1", &models.User{RolesLst: []string{models.AdminRole}})
 
 	var got []models.Webhook
 	require.Empty(t, identityReply(t, read, &got))
 	require.Equal(t, saved, got)
+}
+
+func TestWebhookGets_ReturnsFullSettingsOnlyWithSettingsPermission(t *testing.T) {
+	const enabledURL = "https://example.invalid/event/push/alert/n9e?integration_key=k"
+	cases := []struct {
+		name string
+		role string
+		full bool
+	}{
+		{name: "no permission", role: "Guest"},
+		{name: "settings permission", role: "Operator", full: true},
+		{name: "admin", role: models.AdminRole, full: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := identityRouter(t, &models.Configs{}, &models.RoleOperation{})
+			require.NoError(t, rt.Ctx.DB.Create(&models.RoleOperation{RoleName: "Operator", Operation: "/help/notification-settings"}).Error)
+			require.NoError(t, rt.Ctx.DB.Create(&models.Configs{Ckey: models.WEBHOOKKEY,
+				Cval: `[{"enable":true,"url":"` + enabledURL + `","basic_auth_user":"auth-user","basic_auth_pass":"auth-secret","headers":{"X-Key":"header-secret"}},` +
+					`{"enable":false,"url":"https://example.invalid/disabled"}]`}).Error)
+
+			w := identityRequest(t, rt, rt.webhookGets, nil, "1", &models.User{RolesLst: []string{tc.role}})
+
+			if tc.full {
+				var got []models.Webhook
+				require.Empty(t, identityReply(t, w, &got))
+				require.Len(t, got, 2)
+				require.Equal(t, "auth-secret", got[0].BasicAuthPass)
+				return
+			}
+			var got []map[string]interface{}
+			require.Empty(t, identityReply(t, w, &got))
+			require.Equal(t, []map[string]interface{}{{"enable": true, "url": enabledURL}}, got)
+		})
+	}
+}
+
+func TestWebhookGets_ReturnsEmptyArrayWithoutEnabledWebhooks(t *testing.T) {
+	for name, cval := range map[string]string{"not configured": "", "all disabled": `[{"enable":false,"url":"https://example.invalid/disabled"}]`} {
+		t.Run(name, func(t *testing.T) {
+			rt := identityRouter(t, &models.Configs{}, &models.RoleOperation{})
+			require.NoError(t, rt.Ctx.DB.Create(&models.Configs{Ckey: models.WEBHOOKKEY, Cval: cval}).Error)
+
+			w := identityRequest(t, rt, rt.webhookGets, nil, "1", &models.User{RolesLst: []string{"Guest"}})
+
+			require.Empty(t, identityReply(t, w, nil))
+			require.Contains(t, w.Body.String(), `"dat":[]`)
+		})
+	}
 }
 
 func TestNotifyScriptPut_PersistsScriptConfigurationWithoutExecuting(t *testing.T) {
@@ -130,13 +179,14 @@ func TestNotifySettingsGet_EmptyAndMalformedStoredConfiguration(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rt := identityRouter(t, &models.Configs{})
+			admin := &models.User{RolesLst: []string{models.AdminRole}}
 
-			empty := identityRequest(t, rt, tc.handler(rt), nil, "1", nil)
+			empty := identityRequest(t, rt, tc.handler(rt), nil, "1", admin)
 
 			require.Empty(t, identityReply(t, empty, nil))
 			require.NoError(t, rt.Ctx.DB.Create(&models.Configs{Ckey: tc.key, Cval: "{"}).Error)
 
-			malformed := identityRequest(t, rt, tc.handler(rt), nil, "1", nil)
+			malformed := identityRequest(t, rt, tc.handler(rt), nil, "1", admin)
 
 			require.Contains(t, identityReply(t, malformed, nil), "unexpected end of JSON input")
 		})

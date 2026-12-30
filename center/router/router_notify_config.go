@@ -18,16 +18,32 @@ import (
 )
 
 func (rt *Router) webhookGets(c *gin.Context) {
-	var webhooks []models.Webhook
+	webhooks := []models.Webhook{}
 	cval, err := models.ConfigsGet(rt.Ctx, models.WEBHOOKKEY)
 	ginx.Dangerous(err)
 	if cval == "" {
 		ginx.NewRender(c).Data(webhooks, nil)
 		return
 	}
+	ginx.Dangerous(json.Unmarshal([]byte(cval), &webhooks))
 
-	err = json.Unmarshal([]byte(cval), &webhooks)
-	ginx.NewRender(c).Data(webhooks, err)
+	me := c.MustGet("user").(*models.User)
+	can, err := me.CheckPerm(rt.Ctx, "/help/notification-settings")
+	ginx.Dangerous(err)
+	if can {
+		ginx.NewRender(c).Data(webhooks, nil)
+		return
+	}
+
+	// The built-in alert rule detail page requests this list for every user to see whether
+	// FlashDuty is configured globally. It needs only the URLs of the enabled webhooks.
+	enabled := []gin.H{}
+	for _, webhook := range webhooks {
+		if webhook.Enable {
+			enabled = append(enabled, gin.H{"enable": true, "url": webhook.Url})
+		}
+	}
+	ginx.NewRender(c).Data(enabled, nil)
 }
 
 func (rt *Router) webhookPuts(c *gin.Context) {
