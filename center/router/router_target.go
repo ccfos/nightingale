@@ -649,6 +649,8 @@ func (rt *Router) targetDel(c *gin.Context) {
 		bombErr(http.StatusBadRequest, err)
 	}
 
+	rt.checkTargetPerm(c, f.Idents)
+
 	// 非强制删除时，先逐台校验是否满足删除条件（如仍被采集任务引用）。
 	// 只要有机器不满足，就把它们连同原因一并返回，且不执行任何删除；前端确认后带 force=true 重试。
 	if !f.Force {

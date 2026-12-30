@@ -383,7 +383,7 @@ func TestTargetDelete_PrecheckPreventsPartialDeletion(t *testing.T) {
 		return map[string]string{"host-b": "in use"}
 	}
 
-	w := targetMutationRequest(t, rt.targetDel, identsForm{Idents: []string{"host-a", "host-b"}}, nil)
+	w := targetMutationRequest(t, rt.targetDel, identsForm{Idents: []string{"host-a", "host-b"}}, &models.User{RolesLst: []string{models.AdminRole}})
 
 	failures, err := targetMutationReply(t, w)
 	require.Empty(t, err)
@@ -406,7 +406,7 @@ func TestTargetDelete_ForceDeletesHostAndBindings(t *testing.T) {
 		return nil
 	}
 
-	w := targetMutationRequest(t, rt.targetDel, identsForm{Idents: []string{"host-a"}, Force: true}, nil)
+	w := targetMutationRequest(t, rt.targetDel, identsForm{Idents: []string{"host-a"}, Force: true}, &models.User{RolesLst: []string{models.AdminRole}})
 
 	failures, err := targetMutationReply(t, w)
 	require.Empty(t, err)
@@ -418,6 +418,39 @@ func TestTargetDelete_ForceDeletesHostAndBindings(t *testing.T) {
 	ids, dbErr := models.TargetGroupIdsGetByIdent(rt.Ctx, "host-a")
 	require.NoError(t, dbErr)
 	require.Empty(t, ids)
+}
+
+func TestTargetDelete_RequiresWritableBusinessGroupOfEveryHost(t *testing.T) {
+	member := &models.User{Id: 1, Username: "alice", RolesLst: []string{"Standard"}}
+	cases := []struct {
+		name      string
+		form      identsForm
+		status    int
+		remaining []string
+	}{
+		{name: "own host", form: identsForm{Idents: []string{"host-a"}}, status: http.StatusOK, remaining: []string{"host-b", "ungrouped"}},
+		{name: "other group", form: identsForm{Idents: []string{"host-b"}}, status: http.StatusForbidden, remaining: []string{"host-a", "host-b", "ungrouped"}},
+		{name: "other group by ip", form: identsForm{HostIps: []string{"10.0.0.2"}}, status: http.StatusForbidden, remaining: []string{"host-a", "host-b", "ungrouped"}},
+		{name: "mixed", form: identsForm{Idents: []string{"host-a", "host-b"}, Force: true}, status: http.StatusForbidden, remaining: []string{"host-a", "host-b", "ungrouped"}},
+		{name: "ungrouped", form: identsForm{Idents: []string{"ungrouped"}}, status: http.StatusForbidden, remaining: []string{"host-a", "host-b", "ungrouped"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := targetMutationRouter(t, &models.Target{}, &models.TargetBusiGroup{}, &models.BusiGroup{},
+				&models.BusiGroupMember{}, &models.UserGroupMember{})
+			seedTargetMutationHosts(t, rt)
+			seedTargetMutationBindings(t, rt)
+			seedTargetMutationMembership(t, rt)
+			require.NoError(t, rt.Ctx.DB.Create(&models.Target{Ident: "ungrouped"}).Error)
+
+			w := targetMutationRequest(t, rt.targetDel, tc.form, member)
+
+			require.Equal(t, tc.status, w.Code, w.Body.String())
+			var remaining []string
+			require.NoError(t, rt.Ctx.DB.Model(&models.Target{}).Order("ident").Pluck("ident", &remaining).Error)
+			require.Equal(t, tc.remaining, remaining)
+		})
+	}
 }
 
 func TestTargetDelete_HookFailureRollsBackDeletion(t *testing.T) {
