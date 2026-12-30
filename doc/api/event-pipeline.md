@@ -480,7 +480,7 @@ If the workflow does not produce streaming output, a standard JSON response is r
 GET /api/n9e/event-pipeline-executions
 ```
 
-Permission point: `/event-pipelines`
+Permission point: `/event-pipelines`. Administrators get all records. Other users get only the records of pipelines they can read, through the business group or the teams of the pipeline.
 
 #### Query parameters
 
@@ -529,7 +529,7 @@ Permission point: `/event-pipelines`
 GET /api/n9e/event-pipeline/:id/executions
 ```
 
-Permission point: `/event-pipelines`
+Permission point: `/event-pipelines`. Depending on the `group_id` of the pipeline, either business group authorization or team_ids authorization applies. Records of deleted pipelines are visible to administrators only.
 
 #### Path parameters
 
@@ -559,7 +559,7 @@ GET /api/n9e/event-pipeline/:id/execution/:exec_id
 GET /api/n9e/event-pipeline-execution/:exec_id
 ```
 
-Permission point: `/event-pipelines`. The two paths are equivalent; both look the record up by `exec_id`.
+Permission point: `/event-pipelines`. The two paths are equivalent; both look the record up by `exec_id`, and the permission check uses the pipeline of that record. Depending on the `group_id` of the pipeline, either business group authorization or team_ids authorization applies. Records of deleted pipelines are visible to administrators only.
 
 #### Path parameters
 
@@ -611,7 +611,7 @@ Returns every field of `EventPipelineExecution`, plus the parsed structured data
 GET /api/n9e/event-pipeline/:id/execution-stats
 ```
 
-Permission point: `/event-pipelines`
+Permission point: `/event-pipelines`. Depending on the `group_id` of the pipeline, either business group authorization or team_ids authorization applies. Records of deleted pipelines are visible to administrators only.
 
 #### Path parameters
 
