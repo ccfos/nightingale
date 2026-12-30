@@ -362,7 +362,8 @@ func TestEventPipelineExecutionsList_FiltersAndPaginates(t *testing.T) {
 	require.NoError(t, rt.Ctx.DB.Create(&executions).Error)
 
 	w := pipelinePermissionRequest(t, rt.listAllEventPipelineExecutions, nil,
-		"?pipeline_id=1&pipeline_name=work&mode=api&status=success&stime=100&etime=300&limit=1&p=2", nil)
+		"?pipeline_id=1&pipeline_name=work&mode=api&status=success&stime=100&etime=300&limit=1&p=2",
+		&models.User{Id: 9, Username: "root", RolesLst: []string{models.AdminRole}})
 
 	var got struct {
 		List  []models.EventPipelineExecution `json:"list"`
@@ -384,7 +385,8 @@ func TestEventPipelineExecutionsList_NormalizesInvalidPagination(t *testing.T) {
 		Status:     "success",
 	}).Error)
 
-	w := pipelinePermissionRequest(t, rt.listEventPipelineExecutions, nil, "?limit=1001&p=0&status=success", nil)
+	w := pipelinePermissionRequest(t, rt.listEventPipelineExecutions, nil, "?limit=1001&p=0&status=success",
+		&models.User{Id: 9, Username: "root", RolesLst: []string{models.AdminRole}})
 
 	var got struct {
 		List  []models.EventPipelineExecution `json:"list"`
@@ -394,4 +396,98 @@ func TestEventPipelineExecutionsList_NormalizesInvalidPagination(t *testing.T) {
 	require.Equal(t, 1, got.Total)
 	require.Len(t, got.List, 1)
 	require.Equal(t, "execution", got.List[0].ID)
+}
+
+func TestEventPipelineExecutions_FollowReadPermissionOfPipeline(t *testing.T) {
+	rt := pipelinePermissionRouter(t, &models.EventPipeline{}, &models.EventPipelineExecution{}, &models.UserGroup{},
+		&models.UserGroupMember{}, &models.BusiGroup{}, &models.BusiGroupMember{})
+	seedPipelinePermissionMembership(t, rt)
+	db := rt.Ctx.DB
+	require.NoError(t, db.Create(&[]models.EventPipeline{
+		{ID: 1, Name: "own team", TeamIds: []int64{10}},
+		{ID: 2, Name: "other team", TeamIds: []int64{20}},
+		{ID: 3, Name: "own busi group", GroupId: 1},
+		{ID: 4, Name: "other busi group", GroupId: 2},
+	}).Error)
+	// Pipeline 5 is deleted, its record is still there.
+	for id := int64(1); id <= 5; id++ {
+		require.NoError(t, db.Create(&models.EventPipelineExecution{
+			ID: fmt.Sprintf("execution-%d", id), PipelineID: id, Status: "success", CreatedAt: id, InputsSnapshot: `{"host":"node-a"}`,
+		}).Error)
+	}
+	member := &models.User{Id: 1, Username: "member"}
+	outsider := &models.User{Id: 2, Username: "outsider"}
+	admin := &models.User{Id: 9, Username: "root", RolesLst: []string{models.AdminRole}}
+	type listReply struct {
+		List  []models.EventPipelineExecution `json:"list"`
+		Total int                             `json:"total"`
+	}
+
+	for _, tc := range []struct {
+		name  string
+		user  *models.User
+		query string
+		want  []string
+	}{
+		{"member", member, "", []string{"execution-3", "execution-1"}},
+		{"member second page", member, "?limit=1&p=2", []string{"execution-1"}},
+		{"member filters own pipeline", member, "?pipeline_id=3", []string{"execution-3"}},
+		{"member filters other pipeline", member, "?pipeline_id=2", []string{}},
+		{"outsider", outsider, "", []string{}},
+		{"admin", admin, "", []string{"execution-5", "execution-4", "execution-3", "execution-2", "execution-1"}},
+	} {
+		t.Run("list all as "+tc.name, func(t *testing.T) {
+			w := pipelinePermissionRequest(t, rt.listAllEventPipelineExecutions, nil, tc.query, tc.user)
+
+			var got listReply
+			require.Empty(t, pipelinePermissionReply(t, w, &got))
+			require.NotNil(t, got.List)
+			ids := make([]string, 0, len(got.List))
+			for _, execution := range got.List {
+				ids = append(ids, execution.ID)
+			}
+			require.Equal(t, tc.want, ids)
+			if tc.query == "" {
+				require.Equal(t, len(tc.want), got.Total)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name    string
+		handler gin.HandlerFunc
+		success string
+	}{
+		{"executions of a pipeline", rt.listEventPipelineExecutions, `"total":1`},
+		{"execution", rt.getEventPipelineExecution, "node-a"},
+		{"stats", rt.getEventPipelineExecutionStats, `"total":1`},
+	} {
+		for id := int64(1); id <= 5; id++ {
+			handler := func(c *gin.Context) {
+				c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(id)}, {Key: "exec_id", Value: fmt.Sprintf("execution-%d", id)}}
+				tc.handler(c)
+			}
+			t.Run(fmt.Sprintf("%s %d", tc.name, id), func(t *testing.T) {
+				w := pipelinePermissionRequest(t, handler, nil, "", member)
+				if id == 1 || id == 3 {
+					require.Empty(t, pipelinePermissionReply(t, w, nil))
+					require.Contains(t, w.Body.String(), tc.success)
+				} else {
+					require.Contains(t, w.Body.String(), "forbidden")
+					require.NotContains(t, w.Body.String(), tc.success)
+				}
+
+				w = pipelinePermissionRequest(t, handler, nil, "", admin)
+				require.Empty(t, pipelinePermissionReply(t, w, nil))
+				require.Contains(t, w.Body.String(), tc.success)
+			})
+		}
+	}
+
+	// The pipeline in the URL does not give access to a record of another one.
+	w := pipelinePermissionRequest(t, func(c *gin.Context) {
+		c.Params = gin.Params{{Key: "id", Value: "1"}, {Key: "exec_id", Value: "execution-4"}}
+		rt.getEventPipelineExecution(c)
+	}, nil, "", member)
+	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 }

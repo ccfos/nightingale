@@ -22,7 +22,7 @@ func TestGetEventPipelineExecution_ReturnsParsedResultsAndInputs(t *testing.T) {
 		rt.getEventPipelineExecution(c)
 	}
 
-	w := identityRequest(t, rt, handler, nil, "7", nil)
+	w := identityRequest(t, rt, handler, nil, "7", &models.User{Id: 9, Username: "root", RolesLst: []string{models.AdminRole}})
 
 	var got models.EventPipelineExecutionDetail
 	require.Empty(t, identityReply(t, w, &got))
@@ -44,7 +44,7 @@ func TestGetEventPipelineExecutionStats_CountsStatusesAndAveragesSuccesses(t *te
 		{ID: "other", PipelineID: 8, Status: models.ExecutionStatusSuccess, DurationMs: 1000, CreatedAt: 500},
 	}).Error)
 
-	w := identityRequest(t, rt, rt.getEventPipelineExecutionStats, nil, "7", nil)
+	w := identityRequest(t, rt, rt.getEventPipelineExecutionStats, nil, "7", &models.User{Id: 9, Username: "root", RolesLst: []string{models.AdminRole}})
 
 	var got models.EventPipelineExecutionStatistics
 	require.Empty(t, identityReply(t, w, &got))
