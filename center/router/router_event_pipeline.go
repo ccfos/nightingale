@@ -2,8 +2,10 @@ package router
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/ccfos/nightingale/v6/alert/pipeline/engine"
@@ -14,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/toolkits/pkg/i18n"
 	"github.com/toolkits/pkg/logger"
+	"gorm.io/gorm"
 )
 
 // checkEventPipelinePermission 根据 pipeline 的 group_id 决定鉴权方式
@@ -493,6 +496,58 @@ func (rt *Router) triggerEventPipelineByAPI(c *gin.Context) {
 	}, nil)
 }
 
+// checkEventPipelineExecutionPermission applies the read permission of a pipeline to its
+// execution records. Records outlive their pipeline; only admins can read those.
+func (rt *Router) checkEventPipelineExecutionPermission(c *gin.Context, pipelineID int64) {
+	if c.MustGet("user").(*models.User).IsAdmin() {
+		return
+	}
+
+	pipeline, err := models.GetEventPipeline(rt.Ctx, pipelineID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		ginx.Bomb(http.StatusForbidden, "forbidden")
+	}
+	ginx.Dangerous(err)
+
+	rt.checkEventPipelinePermission(c, pipeline)
+}
+
+// readableEventPipelineIds returns the pipelines a non-admin user passes
+// checkEventPipelinePermission for.
+func (rt *Router) readableEventPipelineIds(me *models.User) ([]int64, error) {
+	pipelines, err := models.ListEventPipelines(rt.Ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	teamIds, err := models.MyGroupIdsMap(rt.Ctx, me.Id)
+	if err != nil {
+		return nil, err
+	}
+
+	bgids, err := models.MyBusiGroupIds(rt.Ctx, me.Id)
+	if err != nil {
+		return nil, err
+	}
+
+	ids := make([]int64, 0, len(pipelines))
+	for _, pipeline := range pipelines {
+		readable := false
+		if pipeline.GroupId > 0 {
+			readable = slices.Contains(bgids, pipeline.GroupId)
+		} else {
+			readable = slices.ContainsFunc(pipeline.TeamIds, func(id int64) bool {
+				_, ok := teamIds[id]
+				return ok
+			})
+		}
+		if readable {
+			ids = append(ids, pipeline.ID)
+		}
+	}
+	return ids, nil
+}
+
 func (rt *Router) listAllEventPipelineExecutions(c *gin.Context) {
 	pipelineId := ginx.QueryInt64(c, "pipeline_id", 0)
 	pipelineName := ginx.QueryStr(c, "pipeline_name", "")
@@ -511,7 +566,19 @@ func (rt *Router) listAllEventPipelineExecutions(c *gin.Context) {
 		offset = 1
 	}
 
-	executions, total, err := models.ListAllEventPipelineExecutions(rt.Ctx, pipelineId, pipelineName, mode, status, stime, etime, limit, (offset-1)*limit)
+	var executions []*models.EventPipelineExecution
+	var total int64
+	var err error
+
+	me := c.MustGet("user").(*models.User)
+	if me.IsAdmin() {
+		executions, total, err = models.ListAllEventPipelineExecutions(rt.Ctx, pipelineId, pipelineName, mode, status, stime, etime, limit, (offset-1)*limit)
+	} else {
+		var pipelineIds []int64
+		pipelineIds, err = rt.readableEventPipelineIds(me)
+		ginx.Dangerous(err)
+		executions, total, err = models.ListEventPipelineExecutionsInPipelines(rt.Ctx, pipelineIds, pipelineId, pipelineName, mode, status, stime, etime, limit, (offset-1)*limit)
+	}
 	ginx.Dangerous(err)
 
 	ginx.NewRender(c).Data(gin.H{
@@ -522,6 +589,8 @@ func (rt *Router) listAllEventPipelineExecutions(c *gin.Context) {
 
 func (rt *Router) listEventPipelineExecutions(c *gin.Context) {
 	pipelineID := ginx.UrlParamInt64(c, "id")
+	rt.checkEventPipelineExecutionPermission(c, pipelineID)
+
 	mode := ginx.QueryStr(c, "mode", "")
 	status := ginx.QueryStr(c, "status", "")
 	limit := ginx.QueryInt(c, "limit", 20)
@@ -551,11 +620,17 @@ func (rt *Router) getEventPipelineExecution(c *gin.Context) {
 		ginx.Bomb(http.StatusNotFound, "execution not found: %v", err)
 	}
 
+	// An unknown id returns an empty record.
+	if detail.ID != "" {
+		rt.checkEventPipelineExecutionPermission(c, detail.PipelineID)
+	}
+
 	ginx.NewRender(c).Data(detail, nil)
 }
 
 func (rt *Router) getEventPipelineExecutionStats(c *gin.Context) {
 	pipelineID := ginx.UrlParamInt64(c, "id")
+	rt.checkEventPipelineExecutionPermission(c, pipelineID)
 
 	stats, err := models.GetEventPipelineExecutionStatistics(rt.Ctx, pipelineID)
 	ginx.Dangerous(err)

@@ -181,10 +181,22 @@ func ListEventPipelineExecutionsByEventID(c *ctx.Context, eventID int64) ([]*Eve
 // stime / etime 为 0 表示该侧不限制。执行记录动辄上万条，没有时间过滤时
 // 排查「凌晨 3 点那条告警到底跑没跑」只能一页页翻，所以按 created_at 支持区间筛选。
 func ListAllEventPipelineExecutions(c *ctx.Context, pipelineId int64, pipelineName, mode, status string, stime, etime int64, limit, offset int) ([]*EventPipelineExecution, int64, error) {
+	return listEventPipelineExecutions(DB(c).Model(&EventPipelineExecution{}), pipelineId, pipelineName, mode, status, stime, etime, limit, offset)
+}
+
+// ListEventPipelineExecutionsInPipelines is ListAllEventPipelineExecutions limited to the given pipelines.
+func ListEventPipelineExecutionsInPipelines(c *ctx.Context, pipelineIds []int64, pipelineId int64, pipelineName, mode, status string, stime, etime int64, limit, offset int) ([]*EventPipelineExecution, int64, error) {
+	if len(pipelineIds) == 0 {
+		return []*EventPipelineExecution{}, 0, nil
+	}
+
+	session := DB(c).Model(&EventPipelineExecution{}).Where("pipeline_id in ?", pipelineIds)
+	return listEventPipelineExecutions(session, pipelineId, pipelineName, mode, status, stime, etime, limit, offset)
+}
+
+func listEventPipelineExecutions(session *gorm.DB, pipelineId int64, pipelineName, mode, status string, stime, etime int64, limit, offset int) ([]*EventPipelineExecution, int64, error) {
 	var executions []*EventPipelineExecution
 	var total int64
-
-	session := DB(c).Model(&EventPipelineExecution{})
 
 	if pipelineId > 0 {
 		session = session.Where("pipeline_id = ?", pipelineId)
