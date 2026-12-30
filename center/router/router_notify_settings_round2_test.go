@@ -29,11 +29,43 @@ func TestWebhookPuts_PersistsHeaderPairsWithoutSending(t *testing.T) {
 	require.Equal(t, form[0].HeaderMap, saved[0].HeaderMap)
 	require.Equal(t, form[0].Url, saved[0].Url)
 
-	read := identityRequest(t, rt, rt.webhookGets, nil, "1", nil)
+	read := identityRequest(t, rt, rt.webhookGets, nil, "1", &models.User{RolesLst: []string{models.AdminRole}})
 
 	var got []models.Webhook
 	require.Empty(t, identityReply(t, read, &got))
 	require.Equal(t, saved, got)
+}
+
+func TestWebhookGets_ReturnsWebhooksOnlyWithSettingsPermission(t *testing.T) {
+	cases := []struct {
+		name    string
+		role    string
+		visible bool
+	}{
+		{name: "no permission", role: "Guest"},
+		{name: "settings permission", role: "Operator", visible: true},
+		{name: "admin", role: models.AdminRole, visible: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := identityRouter(t, &models.Configs{}, &models.RoleOperation{})
+			require.NoError(t, rt.Ctx.DB.Create(&models.RoleOperation{RoleName: "Operator", Operation: "/help/notification-settings"}).Error)
+			require.NoError(t, rt.Ctx.DB.Create(&models.Configs{Ckey: models.WEBHOOKKEY,
+				Cval: `[{"enable":true,"url":"https://example.invalid/hook?token=url-secret","basic_auth_pass":"auth-secret","headers":{"X-Key":"header-secret"}}]`}).Error)
+
+			w := identityRequest(t, rt, rt.webhookGets, nil, "1", &models.User{RolesLst: []string{tc.role}})
+
+			var got []models.Webhook
+			require.Empty(t, identityReply(t, w, &got))
+			if tc.visible {
+				require.Len(t, got, 1)
+				require.Equal(t, "auth-secret", got[0].BasicAuthPass)
+				return
+			}
+			require.Empty(t, got)
+			require.NotContains(t, w.Body.String(), "secret")
+		})
+	}
 }
 
 func TestNotifyScriptPut_PersistsScriptConfigurationWithoutExecuting(t *testing.T) {
@@ -130,13 +162,14 @@ func TestNotifySettingsGet_EmptyAndMalformedStoredConfiguration(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rt := identityRouter(t, &models.Configs{})
+			admin := &models.User{RolesLst: []string{models.AdminRole}}
 
-			empty := identityRequest(t, rt, tc.handler(rt), nil, "1", nil)
+			empty := identityRequest(t, rt, tc.handler(rt), nil, "1", admin)
 
 			require.Empty(t, identityReply(t, empty, nil))
 			require.NoError(t, rt.Ctx.DB.Create(&models.Configs{Ckey: tc.key, Cval: "{"}).Error)
 
-			malformed := identityRequest(t, rt, tc.handler(rt), nil, "1", nil)
+			malformed := identityRequest(t, rt, tc.handler(rt), nil, "1", admin)
 
 			require.Contains(t, identityReply(t, malformed, nil), "unexpected end of JSON input")
 		})

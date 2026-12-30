@@ -19,6 +19,17 @@ import (
 
 func (rt *Router) webhookGets(c *gin.Context) {
 	var webhooks []models.Webhook
+
+	// Webhooks carry credentials in the password, headers and URL. The alert rule form requests
+	// this list for every user, so answer as if none is configured instead of failing the page.
+	me := c.MustGet("user").(*models.User)
+	can, err := me.CheckPerm(rt.Ctx, "/help/notification-settings")
+	ginx.Dangerous(err)
+	if !can {
+		ginx.NewRender(c).Data(webhooks, nil)
+		return
+	}
+
 	cval, err := models.ConfigsGet(rt.Ctx, models.WEBHOOKKEY)
 	ginx.Dangerous(err)
 	if cval == "" {
