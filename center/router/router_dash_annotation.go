@@ -55,6 +55,15 @@ func (rt *Router) dashAnnotationGets(c *gin.Context) {
 	to := ginx.QueryInt64(c, "to")
 	limit := ginx.QueryInt(c, "limit", 100)
 
+	board, err := models.BoardGetByID(rt.Ctx, dashboardId)
+	ginx.Dangerous(err)
+	if board == nil {
+		ginx.Bomb(http.StatusNotFound, "No such dashboard")
+	}
+
+	// Annotations are visible to everyone who can view the dashboard.
+	rt.checkBoardRead(c, board)
+
 	lst, err := models.DashAnnotationGets(rt.Ctx, dashboardId, from, to, limit)
 	ginx.NewRender(c).Data(lst, err)
 }

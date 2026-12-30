@@ -1,7 +1,9 @@
 package router
 
 import (
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -153,7 +155,8 @@ func TestPublicBoardGets_IncludesSharedGroupsAndPublicBoards(t *testing.T) {
 }
 
 func TestDashAnnotationGets_SelectsOverlappingTimeRange(t *testing.T) {
-	rt := identityRouter(t, &models.DashAnnotation{})
+	rt := identityRouter(t, &models.DashAnnotation{}, &models.Board{})
+	require.NoError(t, rt.Ctx.DB.Create(&models.Board{Id: 1, Name: "public", Public: 1, PublicCate: models.PublicAnonymous}).Error)
 	require.NoError(t, rt.Ctx.DB.Create(&[]models.DashAnnotation{
 		{Id: 1, DashboardId: 1, TimeStart: 50, TimeEnd: 150, Tags: `["deploy"]`},
 		{Id: 2, DashboardId: 1, TimeStart: 250, TimeEnd: 300, Tags: `[]`},
@@ -167,6 +170,84 @@ func TestDashAnnotationGets_SelectsOverlappingTimeRange(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, int64(1), got[0].Id)
 	require.Equal(t, []string{"deploy"}, got[0].TagsJSON)
+}
+
+func TestDashAnnotationGets_FollowsReadPermissionOfDashboard(t *testing.T) {
+	const (
+		private = iota + 1
+		anonymous
+		login
+		shared
+	)
+	rt := identityRouter(t, &models.DashAnnotation{}, &models.Board{}, &models.BoardBusigroup{}, &models.SourceToken{}, &models.User{},
+		&models.BusiGroup{}, &models.BusiGroupMember{}, &models.UserGroupMember{})
+	db := rt.Ctx.DB
+	seedBoardOwnerMembership(t, rt)
+	require.NoError(t, db.Create(&[]models.User{
+		{Id: 1, Username: "member"}, {Id: 2, Username: "outsider"}, {Id: 3, Username: "root", Roles: models.AdminRole},
+	}).Error)
+	require.NoError(t, db.Create(&[]models.Board{
+		{Id: private, GroupId: 1, Name: "private"},
+		{Id: anonymous, GroupId: 1, Name: "anonymous", Public: 1, PublicCate: models.PublicAnonymous},
+		{Id: login, GroupId: 1, Name: "login", Public: 1, PublicCate: models.PublicLogin},
+		{Id: shared, GroupId: 2, Name: "shared", Public: 1, PublicCate: models.PublicBusi},
+	}).Error)
+	require.NoError(t, models.BoardBusigroupUpdate(rt.Ctx, shared, []int64{1}))
+	for id := int64(private); id <= shared; id++ {
+		require.NoError(t, db.Create(&models.DashAnnotation{DashboardId: id, TimeStart: 100, TimeEnd: 200, Tags: "[]", Description: "deployed"}).Error)
+	}
+	expire := time.Now().Add(time.Hour).Unix()
+	require.NoError(t, db.Create(&[]models.SourceToken{
+		{SourceType: models.SourceTypeBoard, SourceId: fmt.Sprint(private), Token: "private-token", ExpireAt: expire},
+		{SourceType: models.SourceTypeBoard, SourceId: fmt.Sprint(private), Token: "expired-token", ExpireAt: 1},
+	}).Error)
+	rt.UserCache = &memsto.UserCacheType{}
+	rt.HTTP.A2A.Disable = true
+	rt.HTTP.ProxyAuth.Enable = true
+	rt.HTTP.ProxyAuth.HeaderUserNameKey = "X-Remote-User"
+	engine := mountedRouterEngine(t, rt)
+
+	cases := []struct {
+		name   string
+		board  int
+		user   string
+		token  string
+		status int
+	}{
+		{"private without login", private, "", "", http.StatusUnauthorized},
+		{"private as outsider", private, "outsider", "", http.StatusForbidden},
+		{"private as member", private, "member", "", http.StatusOK},
+		{"private as admin", private, "root", "", http.StatusOK},
+		{"private with share token", private, "", "private-token", http.StatusOK},
+		{"private with expired token", private, "", "expired-token", http.StatusUnauthorized},
+		{"anonymous without login", anonymous, "", "", http.StatusOK},
+		{"anonymous with token of another dashboard", anonymous, "", "private-token", http.StatusForbidden},
+		{"login without login", login, "", "", http.StatusUnauthorized},
+		{"login as outsider", login, "outsider", "", http.StatusOK},
+		{"shared as member of a listed group", shared, "member", "", http.StatusOK},
+		{"shared as outsider", shared, "outsider", "", http.StatusForbidden},
+		{"unknown dashboard", 404, "root", "", http.StatusNotFound},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet,
+				fmt.Sprintf("/api/n9e/dashboard-annotations?dashboard_id=%d&from=100&to=200&__token=%s", tc.board, tc.token), nil)
+			req.Header.Set("X-Remote-User", tc.user)
+			w := httptest.NewRecorder()
+
+			engine.ServeHTTP(w, req)
+
+			require.Equal(t, tc.status, w.Code, w.Body.String())
+			if tc.status != http.StatusOK {
+				require.NotContains(t, w.Body.String(), "deployed")
+				return
+			}
+			var got []models.DashAnnotation
+			require.Empty(t, identityReply(t, w, &got))
+			require.Len(t, got, 1)
+			require.Equal(t, int64(tc.board), got[0].DashboardId)
+		})
+	}
 }
 
 func TestDashAnnotationMutations_RejectReadOnlyUsersWithoutWriting(t *testing.T) {

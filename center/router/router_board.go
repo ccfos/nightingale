@@ -64,7 +64,17 @@ func (rt *Router) boardGet(c *gin.Context) {
 		ginx.Bomb(http.StatusNotFound, "No such dashboard")
 	}
 
-	// 限时分享令牌：绑定本板的有效令牌直接匿名返回（含 Configs）。
+	rt.checkBoardRead(c, board)
+
+	ginx.NewRender(c).Data(board, nil)
+}
+
+// checkBoardRead rejects the request unless the caller may view the dashboard: with a
+// share token of this dashboard, through its public setting, or as a logged-in user
+// with permission on its busi group. It runs the auth middlewares itself, so it must
+// be called from the last handler of a route without auth.
+func (rt *Router) checkBoardRead(c *gin.Context, board *models.Board) {
+	// 限时分享令牌：绑定本板的有效令牌直接匿名放行。
 	//
 	// 令牌有效、但绑的是**别的板**属于横向越权，必须就地拒绝，不能 fall-through 到
 	// 下面的 public/登录判定——否则配了「匿名访问」(PublicCate=PublicAnonymous) 的板
@@ -84,7 +94,6 @@ func (rt *Router) boardGet(c *gin.Context) {
 		case boardTokenDeny:
 			ginx.Bomb(http.StatusForbidden, "share link does not match this dashboard")
 		case boardTokenAllow:
-			ginx.NewRender(c).Data(board, nil)
 			return
 		}
 	}
@@ -121,8 +130,6 @@ func (rt *Router) boardGet(c *gin.Context) {
 			}
 		}
 	}
-
-	ginx.NewRender(c).Data(board, nil)
 }
 
 // 根据 bids 参数，获取多个 board
