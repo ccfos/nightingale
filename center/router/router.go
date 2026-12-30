@@ -820,21 +820,22 @@ func (rt *Router) Config(r *gin.Engine) {
 		pages.GET("/notify-channel-config/:id", rt.auth(), rt.user(), rt.perm("/notification-channels"), rt.notifyChannelGet)
 		pages.GET("/notify-channel-configs", rt.auth(), rt.user(), rt.perm("/notification-channels"), rt.notifyChannelsGet)
 		pages.GET("/simplified-notify-channel-configs", rt.auth(), rt.user(), rt.notifyChannelsGetForNormalUser)
-		pages.GET("/flashduty-channel-list/:id", rt.auth(), rt.user(), rt.flashDutyNotifyChannelsGet)
+		// These lists query the provider with the credentials saved in the channel. Only the notification rule form uses them.
+		pages.GET("/flashduty-channel-list/:id", rt.auth(), rt.user(), rt.perm("/notification-rules"), rt.flashDutyNotifyChannelsGet)
 		pages.POST("/feishu-visible-chats/:id", rt.auth(), rt.user(), rt.perm("/notification-channels"), rt.feishuVisibleChatsGet)
 		// TODO(dingtalkapp): 钉钉应用本次不上线，dingtalk-group-list 路由先注释；handler 也已注释。
 		// pages.POST("/dingtalk-group-list/:id", rt.auth(), rt.user(), rt.perm("/notification-channels"), rt.dingtalkGroupsGetByNotifyChannel)
-		pages.GET("/pagerduty-integration-key/:id/:service_id/:integration_id", rt.auth(), rt.user(), rt.pagerDutyIntegrationKeyGet)
-		pages.GET("/pagerduty-service-list/:id", rt.auth(), rt.user(), rt.pagerDutyNotifyServicesGet)
+		pages.GET("/pagerduty-integration-key/:id/:service_id/:integration_id", rt.auth(), rt.user(), rt.perm("/notification-rules"), rt.pagerDutyIntegrationKeyGet)
+		pages.GET("/pagerduty-service-list/:id", rt.auth(), rt.user(), rt.perm("/notification-rules"), rt.pagerDutyNotifyServicesGet)
 		// 复用 /notification-channels/add 权限而不新增权限串：权限只定义在 cconf.builtInOps，
 		// 未进任何 SQL seed，新增串会导致所有存量部署必须手工授权后功能才可用。
 		pages.POST("/notify-channel-config/test", rt.auth(), rt.user(), rt.perm("/notification-channels/add"), rt.notifyChannelConfigTest)
 		// 原生对接媒介：保存前校验凭证（同测试接口的权限），以及通知规则里 Jira 的下拉数据（同 pagerduty 列表接口的权限）
 		pages.POST("/notify-channel-config/check", rt.auth(), rt.user(), rt.perm("/notification-channels/add"), rt.notifyChannelConfigCheck)
-		pages.GET("/jira-project-list/:id", rt.auth(), rt.user(), rt.jiraProjectList)
-		pages.GET("/jira-issue-type-list/:id", rt.auth(), rt.user(), rt.jiraIssueTypeList)
-		pages.GET("/jira-issue-type-check/:id", rt.auth(), rt.user(), rt.jiraIssueTypeCheck)
-		pages.GET("/jira-priority-list/:id", rt.auth(), rt.user(), rt.jiraPriorityList)
+		pages.GET("/jira-project-list/:id", rt.auth(), rt.user(), rt.perm("/notification-rules"), rt.jiraProjectList)
+		pages.GET("/jira-issue-type-list/:id", rt.auth(), rt.user(), rt.perm("/notification-rules"), rt.jiraIssueTypeList)
+		pages.GET("/jira-issue-type-check/:id", rt.auth(), rt.user(), rt.perm("/notification-rules"), rt.jiraIssueTypeCheck)
+		pages.GET("/jira-priority-list/:id", rt.auth(), rt.user(), rt.perm("/notification-rules"), rt.jiraPriorityList)
 		pages.GET("/notify-channel-config", rt.auth(), rt.user(), rt.notifyChannelGetBy)
 		pages.GET("/notify-channel-config/idents", rt.auth(), rt.user(), rt.notifyChannelIdentsGet)
 
