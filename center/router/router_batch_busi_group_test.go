@@ -200,6 +200,36 @@ func TestTaskTplWrites_CheckGroupOfTemplate(t *testing.T) {
 	}
 }
 
+func TestAlertMuteGet_ChecksGroupOfMute(t *testing.T) {
+	rt := batchGroupRouter(t)
+	get := func(id string) *httptest.ResponseRecorder {
+		handler := func(c *gin.Context) {
+			c.Params = append(c.Params, gin.Param{Key: "amid", Value: c.Param("tid")})
+			rt.alertMuteGet(c)
+		}
+		return batchGroupRequest(t, rt, handler, nil, "/groups/1/objects/"+id)
+	}
+
+	// Read permission on the group of the mute is enough.
+	var got models.AlertMute
+	require.Empty(t, boardOwnerReply(t, get("2"), &got))
+	require.Equal(t, int64(2), got.GroupId)
+	require.Equal(t, "mute", got.Cause)
+
+	// The group in the URL does not give access to mutes of another group.
+	require.NoError(t, rt.Ctx.DB.Where("busi_group_id = 2").Delete(&models.BusiGroupMember{}).Error)
+	w := get("2")
+	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	require.NotContains(t, w.Body.String(), "cause")
+
+	require.Empty(t, boardOwnerReply(t, get("1"), &got))
+	require.Equal(t, int64(1), got.GroupId)
+
+	w = get("404")
+	require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "No such AlertMute")
+}
+
 func TestTaskTplGet_ChecksGroupOfTemplate(t *testing.T) {
 	rt := batchGroupRouter(t)
 	db := rt.Ctx.DB
