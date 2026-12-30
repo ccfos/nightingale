@@ -170,6 +170,17 @@ type MCPAuth struct {
 	CodeTTL    int64
 }
 
+// GuardServiceRoutes answers 404 for the routes under prefix while HTTP.APIForService is disabled.
+// It is for route groups mounted by a dependency (ibex) that gets the BasicAuth accounts but not
+// the switch. Pass it to r.Use before the dependency registers its routes.
+func GuardServiceRoutes(cfg Config, prefix string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !cfg.APIForService.Enable && strings.HasPrefix(c.FullPath(), prefix) {
+			c.AbortWithStatus(http.StatusNotFound)
+		}
+	}
+}
+
 func GinEngine(mode string, cfg Config, printBodyPaths func() map[string]struct{},
 	printAccessLog func() bool) *gin.Engine {
 	gin.SetMode(mode)

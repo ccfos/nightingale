@@ -53,6 +53,8 @@ Enable = true
 # [HTTP.APIForAgent.BasicAuth]
 # user001 = "ccc26da7b9aba533cbb263a36c07dcc5"
 
+# Service APIs: /v1/n9e/* and, with [Ibex] enabled, /ibex/v1/* (runs scripts on hosts).
+# Change the password below before enabling them.
 [HTTP.APIForService]
 Enable = false
 [HTTP.APIForService.BasicAuth]
