@@ -81,6 +81,8 @@ func (rt *Router) taskTplGet(c *gin.Context) {
 		ginx.Bomb(404, "no such task template")
 	}
 
+	rt.bgroCheck(c, tpl.GroupId)
+
 	hosts, err := tpl.Hosts(rt.Ctx)
 
 	ginx.NewRender(c).Data(gin.H{
