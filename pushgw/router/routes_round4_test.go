@@ -40,8 +40,48 @@ func TestRouterConfig_DisablesAgentRoutes(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, recorder.Code)
 }
 
+// The two switches are independent: each one controls only its own routes.
+func TestRouterConfig_RoutesFollowServiceAndAgentSwitches(t *testing.T) {
+	agentRoutes := []string{
+		"/datadog/api/v1/series",
+		"/opentsdb/put",
+		"/openfalcon/push",
+		"/prometheus/v1/write",
+		"/proxy/v1/write",
+		"/v1/n9e/edge/heartbeat",
+	}
+	for _, tc := range []struct {
+		name           string
+		service, agent bool
+	}{
+		{name: "both off"},
+		{name: "service only", service: true},
+		{name: "agent only", agent: true},
+		{name: "both on", service: true, agent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := round4RouteRouter(t)
+			rt.HTTP.APIForService.Enable = tc.service
+			rt.HTTP.APIForAgent.Enable = tc.agent
+			engine := gin.New()
+
+			rt.Config(engine)
+
+			registered := map[string]bool{}
+			for _, route := range engine.Routes() {
+				registered[route.Path] = true
+			}
+			require.Equal(t, tc.service, registered["/v1/n9e/target-update"])
+			for _, path := range agentRoutes {
+				require.Equal(t, tc.agent, registered[path], path)
+			}
+		})
+	}
+}
+
 func TestRouterConfig_ProtectsServiceRoutes(t *testing.T) {
 	rt := round4RouteRouter(t)
+	rt.HTTP.APIForService.Enable = true
 	rt.HTTP.APIForService.BasicAuth = gin.Accounts{"service": "secret"}
 	engine := gin.New()
 	rt.Config(engine)

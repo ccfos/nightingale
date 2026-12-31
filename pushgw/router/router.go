@@ -103,11 +103,13 @@ func (rt *Router) initDropSampleFilters() {
 }
 
 func (rt *Router) Config(r *gin.Engine) {
-	service := r.Group("/v1/n9e")
-	if len(rt.HTTP.APIForService.BasicAuth) > 0 {
-		service.Use(gin.BasicAuth(rt.HTTP.APIForService.BasicAuth))
+	if rt.HTTP.APIForService.Enable {
+		service := r.Group("/v1/n9e")
+		if len(rt.HTTP.APIForService.BasicAuth) > 0 {
+			service.Use(gin.BasicAuth(rt.HTTP.APIForService.BasicAuth))
+		}
+		service.POST("/target-update", rt.targetUpdate)
 	}
-	service.POST("/target-update", rt.targetUpdate)
 
 	if !rt.HTTP.APIForAgent.Enable {
 		return
