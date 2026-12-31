@@ -86,7 +86,7 @@ func (n *NotificationRecord) GetGroupIds(ctx *ctx.Context) (groupIds []int64) {
 
 	if event, err := AlertHisEventGetById(ctx, n.EventId); err != nil {
 		logger.Errorf("AlertHisEventGetById failed, err: %v", err)
-	} else {
+	} else if event != nil { // nil once the event is deleted, or if it was never saved
 		groupIds = strx.IdsInt64ForAPI(event.NotifyGroups, " ")
 	}
 	return
