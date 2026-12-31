@@ -86,7 +86,7 @@ func TestNotificationRecordList_EmptyEventRendersEmptyCollections(t *testing.T) 
 	require.Empty(t, got.Notifies)
 }
 
-func TestNotificationRecordList_FollowsReadPermissionOfEvent(t *testing.T) {
+func TestNotificationRecordList_RequiresLoginOrShareToken(t *testing.T) {
 	const (
 		event = iota + 1
 		otherEvent
@@ -97,7 +97,7 @@ func TestNotificationRecordList_FollowsReadPermissionOfEvent(t *testing.T) {
 	db := rt.Ctx.DB
 	seedEventListingMembership(t, rt)
 	require.NoError(t, db.Create(&[]models.User{
-		{Id: 1, Username: "member"}, {Id: 2, Username: "outsider"}, {Id: 3, Username: "root", Roles: models.AdminRole},
+		{Id: 1, Username: "member"}, {Id: 2, Username: "outsider"},
 	}).Error)
 	require.NoError(t, db.Create(&[]models.AlertHisEvent{{Id: event, GroupId: 1}, {Id: otherEvent, GroupId: 2}}).Error)
 	require.NoError(t, db.Create(&[]models.NotificationRecord{
@@ -124,21 +124,19 @@ func TestNotificationRecordList_FollowsReadPermissionOfEvent(t *testing.T) {
 		user        string
 		token       string
 		status      int
-		empty       bool
+		target      string
 	}{
-		{name: "alert detail open to everyone", alertDetail: true, event: event, status: http.StatusOK},
-		{name: "valid token", event: event, token: "event-token", status: http.StatusOK},
+		{name: "alert detail open to everyone", alertDetail: true, event: event, status: http.StatusOK, target: "oncall@example.invalid"},
+		{name: "valid token", event: event, token: "event-token", status: http.StatusOK, target: "oncall@example.invalid"},
 		{name: "token of another event", event: event, token: "other-event-token", status: http.StatusUnauthorized},
 		{name: "expired token", event: event, token: "expired-token", status: http.StatusUnauthorized},
 		{name: "no login", event: event, status: http.StatusUnauthorized},
-		{name: "group member", event: event, user: "member", status: http.StatusOK},
-		{name: "group member with expired token", event: event, user: "member", token: "expired-token", status: http.StatusOK},
-		{name: "outsider", event: event, user: "outsider", status: http.StatusForbidden},
-		{name: "outsider with token of another event", event: event, user: "outsider", token: "other-event-token", status: http.StatusForbidden},
-		{name: "admin", event: event, user: "root", status: http.StatusOK},
+		{name: "group member", event: event, user: "member", status: http.StatusOK, target: "oncall@example.invalid"},
+		{name: "login with expired token", event: event, user: "member", token: "expired-token", status: http.StatusOK, target: "oncall@example.invalid"},
+		{name: "user of another group", event: event, user: "outsider", status: http.StatusOK, target: "oncall@example.invalid"},
 		{name: "deleted event without login", event: deletedEvent, status: http.StatusUnauthorized},
-		{name: "deleted event", event: deletedEvent, user: "root", status: http.StatusOK, empty: true},
-		{name: "unsaved test event", event: 0, user: "member", status: http.StatusOK, empty: true},
+		{name: "deleted event", event: deletedEvent, user: "member", status: http.StatusOK, target: "deleted@example.invalid"},
+		{name: "unsaved test event", event: 0, user: "member", status: http.StatusOK, target: "unsaved@example.invalid"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -151,22 +149,14 @@ func TestNotificationRecordList_FollowsReadPermissionOfEvent(t *testing.T) {
 			engine.ServeHTTP(w, req)
 
 			require.Equal(t, tc.status, w.Code, w.Body.String())
-			if tc.status != http.StatusOK || tc.empty {
-				require.NotContains(t, w.Body.String(), "@example.invalid")
-			}
 			if tc.status != http.StatusOK {
+				require.NotContains(t, w.Body.String(), "@example.invalid")
 				return
 			}
 			var got NotificationResponse
 			require.Empty(t, eventListingReply(t, w, &got))
-			require.NotNil(t, got.SubRules)
-			require.NotNil(t, got.Notifies)
-			if tc.empty {
-				require.Empty(t, got.Notifies)
-				return
-			}
 			require.Len(t, got.Notifies["email"], 1)
-			require.Equal(t, "oncall@example.invalid", got.Notifies["email"][0].Target)
+			require.Equal(t, tc.target, got.Notifies["email"][0].Target)
 		})
 	}
 }

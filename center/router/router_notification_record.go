@@ -43,8 +43,10 @@ func (rt *Router) notificationRecordAdd(c *gin.Context) {
 	ginx.NewRender(c).Data(nil, err)
 }
 
-// notificationRecordList returns the notification records of an alert event to callers
-// who may read the event itself, see alertHisEventGet.
+// notificationRecordList returns the notification records of an alert event. It needs
+// anonymous access to alert details, a share token of the event, or a login. The busi group
+// of the event is not checked: n9e-plus shows event details across busi groups, and some of
+// its events have no busi group at all.
 func (rt *Router) notificationRecordList(c *gin.Context) {
 	eid := ginx.UrlParamInt64(c, "eid")
 
@@ -52,16 +54,6 @@ func (rt *Router) notificationRecordList(c *gin.Context) {
 	if !hasPermission {
 		rt.auth()(c)
 		rt.user()(c)
-
-		event, err := models.AlertHisEventGetById(rt.Ctx, eid)
-		ginx.Dangerous(err)
-		if event == nil {
-			// The event was deleted or never saved (test events have id 0), so its busi
-			// group is unknown: answer as if there were no records.
-			ginx.NewRender(c).Data(buildNotificationResponse(rt.Ctx, nil), nil)
-			return
-		}
-		rt.bgroCheck(c, event.GroupId)
 	}
 
 	lst, err := models.NotificationRecordsGetByEventId(rt.Ctx, eid)
