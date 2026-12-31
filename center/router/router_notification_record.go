@@ -1,6 +1,7 @@
 package router
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/ccfos/nightingale/v6/alert/sender"
@@ -42,8 +43,27 @@ func (rt *Router) notificationRecordAdd(c *gin.Context) {
 	ginx.NewRender(c).Data(nil, err)
 }
 
+// notificationRecordList returns the notification records of an alert event to callers
+// who may read the event itself, see alertHisEventGet.
 func (rt *Router) notificationRecordList(c *gin.Context) {
 	eid := ginx.UrlParamInt64(c, "eid")
+
+	hasPermission := HasPermission(rt.Ctx, c, "event", fmt.Sprintf("%d", eid), rt.Center.AnonymousAccess.AlertDetail)
+	if !hasPermission {
+		rt.auth()(c)
+		rt.user()(c)
+
+		event, err := models.AlertHisEventGetById(rt.Ctx, eid)
+		ginx.Dangerous(err)
+		if event == nil {
+			// The event was deleted or never saved (test events have id 0), so its busi
+			// group is unknown: answer as if there were no records.
+			ginx.NewRender(c).Data(buildNotificationResponse(rt.Ctx, nil), nil)
+			return
+		}
+		rt.bgroCheck(c, event.GroupId)
+	}
+
 	lst, err := models.NotificationRecordsGetByEventId(rt.Ctx, eid)
 	ginx.Dangerous(err)
 
