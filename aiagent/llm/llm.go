@@ -74,6 +74,9 @@ const (
 
 // ToolCall represents a tool/function call from the LLM
 type ToolCall struct {
+	// Opaque reasoning items preceding this call, replayed only by the Responses API.
+	ResponsesReasoning []json.RawMessage `json:"responses_reasoning,omitempty"`
+
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`

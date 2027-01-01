@@ -345,6 +345,9 @@ func (u *openAIUsage) toUsage() *Usage {
 }
 
 func (o *OpenAI) Generate(ctx context.Context, req *GenerateRequest) (*GenerateResponse, error) {
+	if isResponsesURL(o.config.BaseURL) {
+		return o.generateResponses(ctx, req)
+	}
 	// Convert to OpenAI format
 	openAIReq := o.convertRequest(req)
 	openAIReq.Stream = false
@@ -380,6 +383,9 @@ func (o *OpenAI) Generate(ctx context.Context, req *GenerateRequest) (*GenerateR
 }
 
 func (o *OpenAI) GenerateStream(ctx context.Context, req *GenerateRequest) (<-chan StreamChunk, error) {
+	if isResponsesURL(o.config.BaseURL) {
+		return o.streamResponses(ctx, req)
+	}
 	openAIReq := o.convertRequest(req)
 	openAIReq.Stream = true
 	// A stream_options the user put into CustomParams wins (extraBody never

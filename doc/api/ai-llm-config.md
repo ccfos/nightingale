@@ -35,6 +35,22 @@ All endpoints require administrator privileges (`auth` + `admin`).
 | max_tokens | int | Maximum output tokens (optional) |
 | context_length | int | Context window size (optional) |
 
+### OpenAI Responses API
+
+For `api_type: "openai"`, set `api_url` to a full endpoint ending in
+`/responses` (for example, `https://api.openai.com/v1/responses`).
+A bare `/v1` URL still selects Chat Completions.
+
+Use `extra_config.custom_params.reasoning.effort` to select a supported
+reasoning level. The client also maps `reasoning_effort` to this field
+unless `reasoning.effort` is already set. For example, use
+`{"reasoning_effort":"none"}` to disable reasoning on models that support
+it, or `{"reasoning":{"effort":"low","summary":"auto"}}` to request
+reasoning summaries. The client sends `store: false`
+and replays encrypted reasoning items with function calls. The endpoint
+must support the Responses API, including terminal SSE events with
+the complete output for streaming tools.
+
 ---
 
 ## List LLM configurations

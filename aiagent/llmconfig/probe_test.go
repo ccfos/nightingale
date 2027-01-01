@@ -1,6 +1,7 @@
 package llmconfig
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -101,4 +102,33 @@ type assertErr string
 
 func (e assertErr) Error() string {
 	return string(e)
+}
+
+func TestProbeOpenAIProtocols(t *testing.T) {
+	for _, path := range []string{"/v1", "/v1/chat/completions?next=/responses", "/v1/responses?version=test"} {
+		t.Run(path, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+					return
+				}
+				if path == "/v1/responses?version=test" {
+					if r.URL.RequestURI() != path || body["input"] == nil || body["messages"] != nil || body["stream"] != false || body["store"] != false || body["max_output_tokens"] != float64(512) || body["reasoning_effort"] != nil {
+						t.Errorf("responses probe %s: %v", r.URL, body)
+					}
+					_, _ = w.Write([]byte(`{"status":"completed","output":[{"type":"message","content":[{"text":"ok"}]}]}`))
+					return
+				}
+				if r.URL.Path != "/v1/chat/completions" || body["messages"] == nil || body["input"] != nil || body["reasoning_effort"] != "none" {
+					t.Errorf("chat probe %s: %v", r.URL, body)
+				}
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+			}))
+			defer srv.Close()
+			if err := Test(&models.AILLMConfig{APIType: "openai", APIURL: srv.URL + path, Model: "fixture", ExtraConfig: models.LLMExtraConfig{CustomParams: map[string]any{"reasoning_effort": "none"}}}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
