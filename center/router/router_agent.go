@@ -26,11 +26,22 @@ import (
 
 // categrafGitHubBase is where install.sh falls back to when this server has no
 // bundled package (older release, or agents/ stripped from the deployment).
-// GitHub is the only mirror used: it is where scripts/download_categraf.sh
-// takes the pinned version from, so it is guaranteed to have that exact
-// release. The flashcat CDN lags behind (it was still on v0.5.9 when v0.5.15
-// was current), which would turn the fallback into a 404.
+// Use the same release source as scripts/download_categraf.sh.
 const categrafGitHubBase = "https://github.com/flashcatcloud/categraf/releases/download"
+
+// The release tag is embedded in a single-quoted shell literal and a URL path.
+var categrafVersionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$`)
+
+func (rt *Router) categrafVersion() string {
+	version := rt.Center.CategrafVersion
+	if version == "" {
+		return agentassets.CategrafVersion()
+	}
+	if !categrafVersionPattern.MatchString(version) {
+		ginx.Bomb(http.StatusInternalServerError, "Invalid Center.CategrafVersion, expected a release tag such as v0.5.26")
+	}
+	return version
+}
 
 // categrafPkgs is both the arch allowlist and the arch -> filename mapping. The
 // request string never reaches the filesystem: only these constant values do,
@@ -310,12 +321,13 @@ func matchesAnyWriter(writerURLs, datasourceURLs []string) bool {
 // older or stripped-down deployment degrades to the docs instead of showing a
 // dead button.
 func (rt *Router) categrafMeta(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	arches := rt.bundledCategrafArches()
 	base := rt.n9eBaseURL(c)
 
 	ginx.NewRender(c).Data(gin.H{
 		"bundled":    len(arches) > 0,
-		"version":    agentassets.CategrafVersion(),
+		"version":    rt.categrafVersion(),
 		"arches":     arches,
 		"basic_auth": len(rt.HTTP.APIForAgent.BasicAuth) > 0, // bool only, never the credentials
 		"base_url":   base,
@@ -375,7 +387,7 @@ func (rt *Router) categrafInstallScript(c *gin.Context) {
 	err := installCategrafTpl.Execute(&buf, map[string]string{
 		"BaseURL":      rt.n9eBaseURL(c),
 		"DownloadBase": rt.n9eSelfURL(c),
-		"Version":      agentassets.CategrafVersion(),
+		"Version":      rt.categrafVersion(),
 		"Arches":       strings.Join(rt.bundledCategrafArches(), ","),
 		"GitHubBase":   categrafGitHubBase,
 	})
