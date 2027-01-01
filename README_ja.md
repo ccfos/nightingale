@@ -20,6 +20,8 @@
   <a href="https://glama.ai/mcp/servers/ccfos/nightingale"><img alt="ccfos/nightingale MCP server" src="https://glama.ai/mcp/servers/ccfos/nightingale/badges/score.svg" /></a>
 </p>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-ccfos-nightingale-a9efcea1/badge.svg)](https://www.tensorblock.co/mcp/servers/github-ccfos-nightingale-a9efcea1)
+
 <p align="center">
   <a href="https://play.n9e.io/api/n9e/auth/demo-login?utm_source=github&utm_medium=readme&utm_content=ja">ライブデモ</a> ·
   <a href="#クイックスタート">クイックスタート</a> ·
